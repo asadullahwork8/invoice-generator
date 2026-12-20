@@ -1,5 +1,6 @@
 import { PlanId } from "@/lib/plans";
-import { TemplateId } from "@/types/invoice";
+import { CurrencyCode, TemplateId } from "@/types/invoice";
+import { DeviceCategory } from "@/lib/device";
 
 export type PaymentMethodKey =
   | "easypaisa"
@@ -41,6 +42,21 @@ export interface BlockedIpRecord {
   createdAt: string;
 }
 
+export interface DailyCountPoint {
+  date: string; // YYYY-MM-DD
+  label: string; // e.g. Dec 20
+  count: number;
+}
+
+export interface DeviceBreakdown {
+  mobile: number;
+  desktop: number;
+  tablet: number;
+  unknown: number;
+  primaryDevice: DeviceCategory;
+  lastDeviceSummary: string;
+}
+
 export interface AdminUserRecord {
   id: string;
   name: string;
@@ -50,7 +66,44 @@ export interface AdminUserRecord {
   isBlocked: boolean;
   blockedReason: string;
   invoiceCount: number;
+  invoicesLast24h: number;
+  invoicesLast7d: number;
+  avgPerDay: number;
+  daysOld: number;
+  accountAgeLabel: string;
+  primaryDevice: DeviceCategory;
+  lastDeviceSummary: string;
+  lastOs: string;
+  lastBrowser: string;
+  lastIp: string;
+  lastActiveAt: string;
+  lastActiveLabel: string;
+  signupIp: string;
+  loginCount: number;
+  favoriteTemplate: string | null;
   createdAt: string;
+}
+
+export interface AdminUserDetail {
+  user: AdminUserRecord;
+  deviceBreakdown: DeviceBreakdown;
+  dailySeries14d: DailyCountPoint[];
+  knownIps: string[];
+  templateUsage: { templateId: string; count: number }[];
+  recentInvoices: {
+    id: string;
+    invoiceNumber: string;
+    templateId: string;
+    clientCompany: string;
+    total: number;
+    currency: CurrencyCode;
+    clientIp: string;
+    deviceType: DeviceCategory;
+    browser: string;
+    os: string;
+    createdAt: string;
+  }[];
+  subscriptionRequests: AdminSubscriptionRequestRecord[];
 }
 
 export interface AdminSubscriptionRequestRecord {
@@ -73,11 +126,18 @@ export interface AdminSubscriptionRequestRecord {
 export interface AdminOverviewStats {
   totalInvoices: number;
   invoicesLast24h: number;
+  invoicesLast7d: number;
   totalUsers: number;
+  newUsers7d: number;
+  activeUsers7d: number;
   paidSubscribers: number;
   pendingRequests: number;
   blockedUsers: number;
   blockedIps: number;
   enabledTemplatesCount: number;
   totalTemplatesCount: number;
+  mobileInvoicesCount: number;
+  desktopInvoicesCount: number;
+  tabletInvoicesCount: number;
+  dailySeries14d: DailyCountPoint[];
 }

@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateUser, SESSION_COOKIE_NAME } from "@/lib/auth-store";
+import { getClientIp } from "@/lib/ip";
 
 export async function POST(request: NextRequest) {
+  const clientIp = getClientIp(request);
+  const userAgent = request.headers.get("user-agent") || "unknown";
+
   try {
     const body = (await request.json()) as {
       email?: string;
@@ -18,7 +22,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { user, token } = await authenticateUser({ email, password });
+    const { user, token } = await authenticateUser({
+      email,
+      password,
+      clientIp,
+      userAgent,
+    });
 
     const response = NextResponse.json({ user }, { status: 200 });
     response.cookies.set(SESSION_COOKIE_NAME, token, {
