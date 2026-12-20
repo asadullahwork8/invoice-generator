@@ -6,6 +6,13 @@ import { ObjectId } from "mongodb";
 import { getMongoDb, isMongoConfigured } from "@/lib/mongodb";
 import { PlanId } from "@/lib/plans";
 import { UserProfile } from "@/types/invoice";
+import {
+  AdminOverviewStats,
+  AdminSubscriptionRequestRecord,
+  AdminUserRecord,
+} from "@/types/admin";
+import { getSystemSettings, listBlockedIps } from "@/lib/settings-store";
+import { INVOICE_TEMPLATES } from "@/lib/templates";
 
 export const SESSION_COOKIE_NAME = "invoicedesk_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -17,6 +24,8 @@ interface StoredUser {
   passwordHash: string;
   plan: PlanId;
   pendingPlan: Exclude<PlanId, "free"> | null;
+  isBlocked?: boolean;
+  blockedReason?: string;
   createdAt: string;
 }
 
@@ -37,14 +46,18 @@ interface StoredSubscriptionRequest {
   paymentMethod: string;
   transactionRef: string;
   phone: string;
+  receiptImageDataUrl: string | null;
   status: "pending" | "approved" | "rejected";
+  adminNote: string;
   createdAt: string;
+  reviewedAt: string | null;
 }
 
 const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
 const LOCAL_USERS_FILE = path.join(LOCAL_DATA_DIR, "users.json");
 const LOCAL_SESSIONS_FILE = path.join(LOCAL_DATA_DIR, "sessions.json");
 const LOCAL_SUBS_FILE = path.join(LOCAL_DATA_DIR, "subscription_requests.json");
+const LOCAL_INVOICES_FILE = path.join(LOCAL_DATA_DIR, "invoices.json");
 
 function shouldUseMongo(): boolean {
   if (isMongoConfigured()) return true;
@@ -96,6 +109,8 @@ function toUserProfile(user: {
   email: string;
   plan?: PlanId;
   pendingPlan?: Exclude<PlanId, "free"> | null;
+  isBlocked?: boolean;
+  blockedReason?: string;
   createdAt: Date | string;
 }): UserProfile {
   return {
@@ -104,6 +119,8 @@ function toUserProfile(user: {
     email: user.email,
     plan: user.plan || "free",
     pendingPlan: user.pendingPlan ?? null,
+    isBlocked: Boolean(user.isBlocked),
+    blockedReason: user.blockedReason || "",
     createdAt:
       user.createdAt instanceof Date
         ? user.createdAt.toISOString()
@@ -139,6 +156,8 @@ export async function createUserAccount(input: {
       passwordHash,
       plan: "free" as PlanId,
       pendingPlan: null,
+      isBlocked: false,
+      blockedReason: "",
       createdAt: now,
     });
 
@@ -148,6 +167,8 @@ export async function createUserAccount(input: {
       email,
       plan: "free",
       pendingPlan: null,
+      isBlocked: false,
+      blockedReason: "",
       createdAt: now,
     });
   } else {
@@ -163,6 +184,8 @@ export async function createUserAccount(input: {
       passwordHash,
       plan: "free",
       pendingPlan: null,
+      isBlocked: false,
+      blockedReason: "",
       createdAt: now.toISOString(),
     };
     users.push(record);
@@ -173,6 +196,8 @@ export async function createUserAccount(input: {
       email,
       plan: "free",
       pendingPlan: null,
+      isBlocked: false,
+      blockedReason: "",
       createdAt: now,
     });
   }
@@ -194,12 +219,21 @@ export async function authenticateUser(input: {
     if (!doc || !verifyPassword(input.password, String(doc.passwordHash || ""))) {
       throw new Error("Invalid email or password.");
     }
+    if (doc.isBlocked) {
+      throw new Error(
+        `ACCOUNT_BLOCKED: Your account has been suspended.${
+          doc.blockedReason ? ` Reason: ${doc.blockedReason}` : ""
+        }`
+      );
+    }
     user = toUserProfile({
       id: doc._id.toString(),
       name: String(doc.name || ""),
       email: String(doc.email || ""),
       plan: (doc.plan as PlanId) || "free",
       pendingPlan: (doc.pendingPlan as Exclude<PlanId, "free"> | null) ?? null,
+      isBlocked: Boolean(doc.isBlocked),
+      blockedReason: String(doc.blockedReason || ""),
       createdAt: doc.createdAt ?? new Date(),
     });
   } else {
@@ -208,12 +242,21 @@ export async function authenticateUser(input: {
     if (!found || !verifyPassword(input.password, found.passwordHash)) {
       throw new Error("Invalid email or password.");
     }
+    if (found.isBlocked) {
+      throw new Error(
+        `ACCOUNT_BLOCKED: Your account has been suspended.${
+          found.blockedReason ? ` Reason: ${found.blockedReason}` : ""
+        }`
+      );
+    }
     user = toUserProfile({
       id: found._id,
       name: found.name,
       email: found.email,
       plan: found.plan,
       pendingPlan: found.pendingPlan,
+      isBlocked: Boolean(found.isBlocked),
+      blockedReason: found.blockedReason || "",
       createdAt: found.createdAt,
     });
   }
@@ -282,6 +325,8 @@ export async function getCurrentUserFromCookies(): Promise<UserProfile | null> {
       email: String(doc.email || ""),
       plan: (doc.plan as PlanId) || "free",
       pendingPlan: (doc.pendingPlan as Exclude<PlanId, "free"> | null) ?? null,
+      isBlocked: Boolean(doc.isBlocked),
+      blockedReason: String(doc.blockedReason || ""),
       createdAt: doc.createdAt ?? new Date(),
     });
   }
@@ -302,6 +347,8 @@ export async function getCurrentUserFromCookies(): Promise<UserProfile | null> {
     email: found.email,
     plan: found.plan,
     pendingPlan: found.pendingPlan,
+    isBlocked: Boolean(found.isBlocked),
+    blockedReason: found.blockedReason || "",
     createdAt: found.createdAt,
   });
 }
@@ -330,8 +377,15 @@ export async function createSubscriptionRequest(input: {
   paymentMethod: string;
   transactionRef: string;
   phone: string;
+  receiptImageDataUrl?: string | null;
 }): Promise<{ requestId: string; user: UserProfile }> {
   const now = new Date();
+  const safeReceipt =
+    input.receiptImageDataUrl &&
+    input.receiptImageDataUrl.startsWith("data:image/") &&
+    input.receiptImageDataUrl.length <= 2_200_000
+      ? input.receiptImageDataUrl
+      : null;
 
   if (shouldUseMongo()) {
     const db = await getMongoDb();
@@ -344,8 +398,11 @@ export async function createSubscriptionRequest(input: {
       paymentMethod: input.paymentMethod.trim(),
       transactionRef: input.transactionRef.trim(),
       phone: input.phone.trim(),
+      receiptImageDataUrl: safeReceipt,
       status: "pending",
+      adminNote: "",
       createdAt: now,
+      reviewedAt: null,
     });
 
     const filter = ObjectId.isValid(input.user.id)
@@ -374,8 +431,11 @@ export async function createSubscriptionRequest(input: {
     paymentMethod: input.paymentMethod.trim(),
     transactionRef: input.transactionRef.trim(),
     phone: input.phone.trim(),
+    receiptImageDataUrl: safeReceipt,
     status: "pending",
+    adminNote: "",
     createdAt: now.toISOString(),
+    reviewedAt: null,
   });
   await writeJsonFile(LOCAL_SUBS_FILE, reqs);
 
@@ -411,7 +471,7 @@ export async function activateUserPlanByEmail(
       .collection("subscription_requests")
       .updateMany(
         { userEmail: email, status: "pending" },
-        { $set: { status: "approved" } }
+        { $set: { status: "approved", reviewedAt: new Date() } }
       );
 
     return toUserProfile({
@@ -420,6 +480,8 @@ export async function activateUserPlanByEmail(
       email: String(doc.email || ""),
       plan,
       pendingPlan: null,
+      isBlocked: Boolean(doc.isBlocked),
+      blockedReason: String(doc.blockedReason || ""),
       createdAt: doc.createdAt ?? new Date(),
     });
   }
@@ -443,6 +505,388 @@ export async function activateUserPlanByEmail(
     email: finalUser.email,
     plan: finalUser.plan,
     pendingPlan: finalUser.pendingPlan,
+    isBlocked: Boolean(finalUser.isBlocked),
+    blockedReason: finalUser.blockedReason || "",
     createdAt: finalUser.createdAt,
   });
+}
+
+export async function listAllUsersForAdmin(): Promise<AdminUserRecord[]> {
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const [users, invoiceCounts] = await Promise.all([
+      db.collection("users").find({}).sort({ createdAt: -1 }).limit(300).toArray(),
+      db
+        .collection("invoices")
+        .aggregate<{ _id: string; count: number }>([
+          { $match: { userId: { $ne: null } } },
+          { $group: { _id: "$userId", count: { $sum: 1 } } },
+        ])
+        .toArray(),
+    ]);
+
+    const countMap = new Map(invoiceCounts.map((c) => [String(c._id), c.count]));
+
+    return users.map((u) => {
+      const id = u._id.toString();
+      return {
+        id,
+        name: String(u.name || ""),
+        email: String(u.email || ""),
+        plan: (u.plan as PlanId) || "free",
+        pendingPlan: (u.pendingPlan as Exclude<PlanId, "free"> | null) ?? null,
+        isBlocked: Boolean(u.isBlocked),
+        blockedReason: String(u.blockedReason || ""),
+        invoiceCount: countMap.get(id) ?? 0,
+        createdAt:
+          u.createdAt instanceof Date
+            ? u.createdAt.toISOString()
+            : String(u.createdAt),
+      };
+    });
+  }
+
+  const [users, invoices] = await Promise.all([
+    readJsonFile<StoredUser>(LOCAL_USERS_FILE),
+    readJsonFile<{ userId?: string | null }>(LOCAL_INVOICES_FILE),
+  ]);
+
+  const countMap = new Map<string, number>();
+  for (const inv of invoices) {
+    if (inv.userId) {
+      countMap.set(inv.userId, (countMap.get(inv.userId) ?? 0) + 1);
+    }
+  }
+
+  return [...users]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .map((u) => ({
+      id: u._id,
+      name: u.name,
+      email: u.email,
+      plan: u.plan || "free",
+      pendingPlan: u.pendingPlan ?? null,
+      isBlocked: Boolean(u.isBlocked),
+      blockedReason: u.blockedReason || "",
+      invoiceCount: countMap.get(u._id) ?? 0,
+      createdAt: u.createdAt,
+    }));
+}
+
+export async function updateUserByAdmin(
+  userId: string,
+  updates: {
+    plan?: PlanId;
+    isBlocked?: boolean;
+    blockedReason?: string;
+  }
+): Promise<AdminUserRecord | null> {
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const filter = ObjectId.isValid(userId)
+      ? { _id: new ObjectId(userId) }
+      : { _id: userId as unknown as ObjectId };
+
+    const setFields: Record<string, unknown> = {};
+    if (updates.plan) {
+      setFields.plan = updates.plan;
+      setFields.pendingPlan = null;
+    }
+    if (typeof updates.isBlocked === "boolean") {
+      setFields.isBlocked = updates.isBlocked;
+      setFields.blockedReason = updates.isBlocked
+        ? (updates.blockedReason || "Blocked by administrator").trim()
+        : "";
+    }
+
+    const res = await db
+      .collection("users")
+      .findOneAndUpdate(filter, { $set: setFields }, { returnDocument: "after" });
+    if (!res) return null;
+
+    if (updates.isBlocked) {
+      await db.collection("sessions").deleteMany({ userId });
+    }
+
+    const count = await db.collection("invoices").countDocuments({ userId });
+
+    return {
+      id: res._id.toString(),
+      name: String(res.name || ""),
+      email: String(res.email || ""),
+      plan: (res.plan as PlanId) || "free",
+      pendingPlan: (res.pendingPlan as Exclude<PlanId, "free"> | null) ?? null,
+      isBlocked: Boolean(res.isBlocked),
+      blockedReason: String(res.blockedReason || ""),
+      invoiceCount: count,
+      createdAt:
+        res.createdAt instanceof Date
+          ? res.createdAt.toISOString()
+          : String(res.createdAt),
+    };
+  }
+
+  const users = await readJsonFile<StoredUser>(LOCAL_USERS_FILE);
+  let found: StoredUser | null = null;
+  const nextUsers = users.map((u) => {
+    if (u._id !== userId) return u;
+    found = {
+      ...u,
+      plan: updates.plan ?? u.plan,
+      pendingPlan: updates.plan ? null : u.pendingPlan,
+      isBlocked:
+        typeof updates.isBlocked === "boolean" ? updates.isBlocked : u.isBlocked,
+      blockedReason:
+        typeof updates.isBlocked === "boolean"
+          ? updates.isBlocked
+            ? (updates.blockedReason || "Blocked by administrator").trim()
+            : ""
+          : u.blockedReason || "",
+    };
+    return found;
+  });
+
+  if (!found) return null;
+  await writeJsonFile(LOCAL_USERS_FILE, nextUsers);
+
+  const finalUser = found as StoredUser;
+  return {
+    id: finalUser._id,
+    name: finalUser.name,
+    email: finalUser.email,
+    plan: finalUser.plan,
+    pendingPlan: finalUser.pendingPlan,
+    isBlocked: Boolean(finalUser.isBlocked),
+    blockedReason: finalUser.blockedReason || "",
+    invoiceCount: 0,
+    createdAt: finalUser.createdAt,
+  };
+}
+
+export async function listSubscriptionRequestsForAdmin(): Promise<
+  AdminSubscriptionRequestRecord[]
+> {
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const docs = await db
+      .collection("subscription_requests")
+      .find({})
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+
+    return docs.map((d) => ({
+      id: d._id.toString(),
+      userId: String(d.userId || ""),
+      userName: String(d.userName || ""),
+      userEmail: String(d.userEmail || ""),
+      planId: d.planId as Exclude<PlanId, "free">,
+      pricePkr: Number(d.pricePkr ?? 0),
+      paymentMethod: String(d.paymentMethod || ""),
+      transactionRef: String(d.transactionRef || ""),
+      phone: String(d.phone || ""),
+      receiptImageDataUrl: d.receiptImageDataUrl
+        ? String(d.receiptImageDataUrl)
+        : null,
+      status: (d.status as "pending" | "approved" | "rejected") || "pending",
+      adminNote: String(d.adminNote || ""),
+      createdAt:
+        d.createdAt instanceof Date
+          ? d.createdAt.toISOString()
+          : String(d.createdAt),
+      reviewedAt: d.reviewedAt
+        ? d.reviewedAt instanceof Date
+          ? d.reviewedAt.toISOString()
+          : String(d.reviewedAt)
+        : null,
+    }));
+  }
+
+  const reqs = await readJsonFile<StoredSubscriptionRequest>(LOCAL_SUBS_FILE);
+  return [...reqs]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .map((d) => ({
+      id: d._id,
+      userId: d.userId,
+      userName: d.userName,
+      userEmail: d.userEmail,
+      planId: d.planId,
+      pricePkr: d.pricePkr,
+      paymentMethod: d.paymentMethod,
+      transactionRef: d.transactionRef,
+      phone: d.phone,
+      receiptImageDataUrl: d.receiptImageDataUrl ?? null,
+      status: d.status || "pending",
+      adminNote: d.adminNote || "",
+      createdAt: d.createdAt,
+      reviewedAt: d.reviewedAt ?? null,
+    }));
+}
+
+export async function reviewSubscriptionRequestByAdmin(input: {
+  requestId: string;
+  action: "approve" | "reject";
+  adminNote?: string;
+}): Promise<AdminSubscriptionRequestRecord | null> {
+  const now = new Date();
+  const status = input.action === "approve" ? "approved" : "rejected";
+  const note = (input.adminNote || "").trim();
+
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const filter = ObjectId.isValid(input.requestId)
+      ? { _id: new ObjectId(input.requestId) }
+      : { _id: input.requestId as unknown as ObjectId };
+
+    const updatedDoc = await db
+      .collection("subscription_requests")
+      .findOneAndUpdate(
+        filter,
+        { $set: { status, adminNote: note, reviewedAt: now } },
+        { returnDocument: "after" }
+      );
+    if (!updatedDoc) return null;
+
+    const userFilter = ObjectId.isValid(String(updatedDoc.userId))
+      ? { _id: new ObjectId(String(updatedDoc.userId)) }
+      : { email: String(updatedDoc.userEmail || "").toLowerCase() };
+
+    if (input.action === "approve") {
+      await db.collection("users").updateOne(userFilter, {
+        $set: { plan: updatedDoc.planId, pendingPlan: null },
+      });
+    } else {
+      await db.collection("users").updateOne(userFilter, {
+        $set: { pendingPlan: null },
+      });
+    }
+
+    return {
+      id: updatedDoc._id.toString(),
+      userId: String(updatedDoc.userId || ""),
+      userName: String(updatedDoc.userName || ""),
+      userEmail: String(updatedDoc.userEmail || ""),
+      planId: updatedDoc.planId as Exclude<PlanId, "free">,
+      pricePkr: Number(updatedDoc.pricePkr ?? 0),
+      paymentMethod: String(updatedDoc.paymentMethod || ""),
+      transactionRef: String(updatedDoc.transactionRef || ""),
+      phone: String(updatedDoc.phone || ""),
+      receiptImageDataUrl: updatedDoc.receiptImageDataUrl
+        ? String(updatedDoc.receiptImageDataUrl)
+        : null,
+      status,
+      adminNote: note,
+      createdAt:
+        updatedDoc.createdAt instanceof Date
+          ? updatedDoc.createdAt.toISOString()
+          : String(updatedDoc.createdAt),
+      reviewedAt: now.toISOString(),
+    };
+  }
+
+  const reqs = await readJsonFile<StoredSubscriptionRequest>(LOCAL_SUBS_FILE);
+  let target: StoredSubscriptionRequest | null = null;
+  const nextReqs = reqs.map((r) => {
+    if (r._id !== input.requestId) return r;
+    target = { ...r, status, adminNote: note, reviewedAt: now.toISOString() };
+    return target;
+  });
+  if (!target) return null;
+  await writeJsonFile(LOCAL_SUBS_FILE, nextReqs);
+
+  const reqRecord = target as StoredSubscriptionRequest;
+  const users = await readJsonFile<StoredUser>(LOCAL_USERS_FILE);
+  const nextUsers = users.map((u) => {
+    if (u._id !== reqRecord.userId && u.email !== reqRecord.userEmail) return u;
+    return {
+      ...u,
+      plan: input.action === "approve" ? reqRecord.planId : u.plan,
+      pendingPlan: null,
+    };
+  });
+  await writeJsonFile(LOCAL_USERS_FILE, nextUsers);
+
+  return {
+    id: reqRecord._id,
+    userId: reqRecord.userId,
+    userName: reqRecord.userName,
+    userEmail: reqRecord.userEmail,
+    planId: reqRecord.planId,
+    pricePkr: reqRecord.pricePkr,
+    paymentMethod: reqRecord.paymentMethod,
+    transactionRef: reqRecord.transactionRef,
+    phone: reqRecord.phone,
+    receiptImageDataUrl: reqRecord.receiptImageDataUrl ?? null,
+    status,
+    adminNote: note,
+    createdAt: reqRecord.createdAt,
+    reviewedAt: now.toISOString(),
+  };
+}
+
+export async function getAdminOverviewStats(): Promise<AdminOverviewStats> {
+  const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [settings, blockedIps] = await Promise.all([
+    getSystemSettings(),
+    listBlockedIps(),
+  ]);
+
+  const totalTemplatesCount = INVOICE_TEMPLATES.length;
+  const enabledTemplatesCount = Math.max(
+    1,
+    totalTemplatesCount - settings.disabledTemplates.length
+  );
+
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const [
+      totalInvoices,
+      invoicesLast24h,
+      totalUsers,
+      paidSubscribers,
+      blockedUsers,
+      pendingRequests,
+    ] = await Promise.all([
+      db.collection("invoices").countDocuments({}),
+      db.collection("invoices").countDocuments({ createdAt: { $gte: cutoff24h } }),
+      db.collection("users").countDocuments({}),
+      db
+        .collection("users")
+        .countDocuments({ plan: { $in: ["basic", "pro", "premium"] } }),
+      db.collection("users").countDocuments({ isBlocked: true }),
+      db.collection("subscription_requests").countDocuments({ status: "pending" }),
+    ]);
+
+    return {
+      totalInvoices,
+      invoicesLast24h,
+      totalUsers,
+      paidSubscribers,
+      pendingRequests,
+      blockedUsers,
+      blockedIps: blockedIps.length,
+      enabledTemplatesCount,
+      totalTemplatesCount,
+    };
+  }
+
+  const [invoices, users, reqs] = await Promise.all([
+    readJsonFile<{ createdAt: string }>(LOCAL_INVOICES_FILE),
+    readJsonFile<StoredUser>(LOCAL_USERS_FILE),
+    readJsonFile<StoredSubscriptionRequest>(LOCAL_SUBS_FILE),
+  ]);
+
+  return {
+    totalInvoices: invoices.length,
+    invoicesLast24h: invoices.filter(
+      (i) => new Date(i.createdAt).getTime() >= cutoff24h.getTime()
+    ).length,
+    totalUsers: users.length,
+    paidSubscribers: users.filter((u) => u.plan !== "free").length,
+    pendingRequests: reqs.filter((r) => r.status === "pending").length,
+    blockedUsers: users.filter((u) => u.isBlocked).length,
+    blockedIps: blockedIps.length,
+    enabledTemplatesCount,
+    totalTemplatesCount,
+  };
 }

@@ -25,7 +25,7 @@ import {
   InvoiceLineItem,
   TemplateId,
 } from "@/types/invoice";
-import { ACCENT_PRESETS, INVOICE_TEMPLATES } from "@/lib/templates";
+import { ACCENT_PRESETS, TemplateMeta } from "@/lib/templates";
 import { calculateInvoiceTotals, formatMoney } from "@/lib/calculations";
 
 type EditorSection = "details" | "items" | "notes" | "customize";
@@ -33,6 +33,7 @@ type EditorSection = "details" | "items" | "notes" | "customize";
 interface InvoiceEditorFormProps {
   data: InvoiceData;
   customization: InvoiceCustomization;
+  availableTemplates: TemplateMeta[];
   isPaidSubscriber: boolean;
   onRequestWatermarkRemoval: () => void;
   onChangeData: React.Dispatch<React.SetStateAction<InvoiceData>>;
@@ -46,6 +47,7 @@ const labelCls = "block text-xs font-medium text-[#374151] mb-1";
 export const InvoiceEditorForm: React.FC<InvoiceEditorFormProps> = ({
   data,
   customization,
+  availableTemplates,
   isPaidSubscriber,
   onRequestWatermarkRemoval,
   onChangeData,
@@ -1023,10 +1025,10 @@ export const InvoiceEditorForm: React.FC<InvoiceEditorFormProps> = ({
           <section className="space-y-5">
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-[#111827] pb-2 border-b border-[#E5E7EB] mb-3">
-                Built-in Templates ({INVOICE_TEMPLATES.length})
+                Built-in Templates ({availableTemplates.length})
               </h2>
               <div className="grid grid-cols-2 gap-2">
-                {INVOICE_TEMPLATES.map((tpl) => {
+                {availableTemplates.map((tpl) => {
                   const active = customization.templateId === tpl.id;
                   return (
                     <button

@@ -1,28 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedAdmin } from "@/lib/admin-auth";
 import { listStoredInvoicesForAdmin } from "@/lib/invoice-store";
 
 export async function GET(request: NextRequest) {
-  const configuredKey = process.env.ADMIN_API_KEY?.trim();
-
-  if (!configuredKey) {
-    return NextResponse.json(
-      {
-        error:
-          "Admin API is disabled because ADMIN_API_KEY is not configured. View invoices directly in MongoDB Atlas or set ADMIN_API_KEY.",
-      },
-      { status: 503 }
-    );
-  }
-
-  const providedKey = request.headers.get("x-admin-key")?.trim();
-  if (!providedKey || providedKey !== configuredKey) {
+  const admin = await getAuthenticatedAdmin(request);
+  if (!admin) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
-    const limitParam = Number(request.nextUrl.searchParams.get("limit") || "50");
+    const limitParam = Number(request.nextUrl.searchParams.get("limit") || "100");
     const invoices = await listStoredInvoicesForAdmin(
-      Number.isFinite(limitParam) ? limitParam : 50
+      Number.isFinite(limitParam) ? limitParam : 100
     );
 
     return NextResponse.json(

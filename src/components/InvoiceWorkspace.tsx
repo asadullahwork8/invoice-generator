@@ -39,6 +39,7 @@ import {
   UserProfile,
 } from "@/types/invoice";
 import { getPlanDisplayName, isPaidPlan } from "@/lib/plans";
+import { SystemSettings } from "@/types/admin";
 import { InvoiceEditorForm } from "@/components/InvoiceEditorForm";
 import { InvoiceTemplateRenderer } from "@/components/templates/InvoiceTemplateRenderer";
 import { TemplateGallery } from "@/components/TemplateGallery";
@@ -57,6 +58,59 @@ import {
 } from "@/lib/calculations";
 
 type MainTab = "editor" | "templates";
+
+const DEFAULT_PUBLIC_SETTINGS: SystemSettings = {
+  freeDailyLimit: 7,
+  plans: {
+    basic: { pricePkr: 200, dailyLimit: 15 },
+    pro: { pricePkr: 399, dailyLimit: 25 },
+    premium: { pricePkr: 999, dailyLimit: null },
+  },
+  disabledTemplates: [],
+  paymentAccounts: [
+    {
+      id: "easypaisa",
+      label: "EasyPaisa",
+      enabled: true,
+      accountTitle: "InvoiceDesk Billing",
+      accountNumber: "03XX-XXXXXXX",
+      secondaryDetail: "EasyPaisa Mobile Account",
+      instructions:
+        "Send the exact plan amount via EasyPaisa and submit your Transaction ID below.",
+    },
+    {
+      id: "jazzcash",
+      label: "JazzCash",
+      enabled: true,
+      accountTitle: "InvoiceDesk Billing",
+      accountNumber: "03XX-XXXXXXX",
+      secondaryDetail: "JazzCash Mobile Account",
+      instructions:
+        "Transfer via JazzCash and enter your Transaction ID below.",
+    },
+    {
+      id: "bank_transfer",
+      label: "Bank Transfer",
+      enabled: true,
+      accountTitle: "InvoiceDesk Billing",
+      accountNumber: "PK00 XXXX 0000 0000 0000 0000",
+      secondaryDetail: "IBFT / RAAST",
+      instructions:
+        "Transfer via RAAST or IBFT and submit your bank transfer reference below.",
+    },
+    {
+      id: "credit_card",
+      label: "Credit / Debit Card",
+      enabled: true,
+      accountTitle: "InvoiceDesk Card Payment",
+      accountNumber: "XXXX-XXXX-XXXX-XXXX",
+      secondaryDetail: "Visa / Mastercard",
+      instructions:
+        "Complete card payment and submit your reference ID below.",
+    },
+  ],
+  updatedAt: "",
+};
 
 const INITIAL_QUOTA: QuotaStatus = {
   used: 0,
@@ -78,6 +132,9 @@ export const InvoiceWorkspace: React.FC = () => {
     createDefaultCustomization()
   );
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [publicSettings, setPublicSettings] = useState<SystemSettings>(
+    DEFAULT_PUBLIC_SETTINGS
+  );
   const [quota, setQuota] = useState<QuotaStatus>(INITIAL_QUOTA);
   const [quotaLoaded, setQuotaLoaded] = useState(false);
 
@@ -122,9 +179,10 @@ export const InvoiceWorkspace: React.FC = () => {
     let cancelled = false;
     (async () => {
       try {
-        const [meRes, quotaRes] = await Promise.all([
+        const [meRes, quotaRes, settingsRes] = await Promise.all([
           fetch("/api/auth/me", { cache: "no-store" }),
           fetch("/api/quota", { cache: "no-store" }),
+          fetch("/api/settings/public", { cache: "no-store" }),
         ]);
 
         if (!cancelled && meRes.ok) {
@@ -134,6 +192,29 @@ export const InvoiceWorkspace: React.FC = () => {
         if (!cancelled && quotaRes.ok) {
           const qData = (await quotaRes.json()) as QuotaStatus;
           setQuota(qData);
+        }
+        if (!cancelled && settingsRes.ok) {
+          const sData = (await settingsRes.json()) as SystemSettings;
+          setPublicSettings((prev) => ({
+            ...prev,
+            ...sData,
+            paymentAccounts:
+              Array.isArray(sData.paymentAccounts) && sData.paymentAccounts.length > 0
+                ? sData.paymentAccounts
+                : prev.paymentAccounts,
+          }));
+          if (Array.isArray(sData.disabledTemplates) && sData.disabledTemplates.length > 0) {
+            const firstEnabled = INVOICE_TEMPLATES.find(
+              (t) => !sData.disabledTemplates.includes(t.id)
+            );
+            if (firstEnabled) {
+              setCustomization((prev) =>
+                sData.disabledTemplates.includes(prev.templateId)
+                  ? { ...prev, templateId: firstEnabled.id }
+                  : prev
+              );
+            }
+          }
         }
       } catch {
         // Keep defaults if offline
@@ -214,12 +295,21 @@ export const InvoiceWorkspace: React.FC = () => {
     });
   };
 
-  const currentTemplateIndex = useMemo(
-    () => INVOICE_TEMPLATES.findIndex((t) => t.id === customization.templateId),
-    [customization.templateId]
-  );
+  const availableTemplates = useMemo(() => {
+    const disabled = new Set(publicSettings.disabledTemplates);
+    const list = INVOICE_TEMPLATES.filter((t) => !disabled.has(t.id));
+    return list.length > 0 ? list : [INVOICE_TEMPLATES[0]];
+  }, [publicSettings.disabledTemplates]);
+
+  const currentTemplateIndex = useMemo(() => {
+    const idx = availableTemplates.findIndex(
+      (t) => t.id === customization.templateId
+    );
+    return idx >= 0 ? idx : 0;
+  }, [availableTemplates, customization.templateId]);
+
   const currentTemplate =
-    INVOICE_TEMPLATES[currentTemplateIndex] ?? INVOICE_TEMPLATES[0];
+    availableTemplates[currentTemplateIndex] ?? availableTemplates[0];
 
   const totals = useMemo(
     () => calculateInvoiceTotals(invoiceData, customization),
@@ -231,9 +321,9 @@ export const InvoiceWorkspace: React.FC = () => {
 
   const stepTemplate = (delta: number) => {
     const nextIdx =
-      (currentTemplateIndex + delta + INVOICE_TEMPLATES.length) %
-      INVOICE_TEMPLATES.length;
-    const nextTpl = INVOICE_TEMPLATES[nextIdx];
+      (currentTemplateIndex + delta + availableTemplates.length) %
+      availableTemplates.length;
+    const nextTpl = availableTemplates[nextIdx];
     setCustomization((prev) => ({ ...prev, templateId: nextTpl.id }));
   };
 
@@ -387,7 +477,7 @@ export const InvoiceWorkspace: React.FC = () => {
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Templates ({INVOICE_TEMPLATES.length})</span>
+                <span>Templates ({availableTemplates.length})</span>
               </button>
 
               <button
@@ -560,6 +650,15 @@ export const InvoiceWorkspace: React.FC = () => {
         </div>
       )}
 
+      {/* Blocked Account / IP Notice */}
+      {quota.isBlocked && (
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 sm:px-6 py-2.5 text-xs text-[#991B1B] no-print">
+          <strong>Access Restricted:</strong> Your account or IP address has been
+          blocked from generating invoices.
+          {quota.blockedReason ? ` Reason: ${quota.blockedReason}` : ""}
+        </div>
+      )}
+
       {/* Quota Banner When Limit Reached */}
       {quota.isLimitReached && (
         <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 sm:px-6 py-2.5 text-xs text-[#991B1B] flex flex-wrap items-center justify-between gap-2 no-print">
@@ -586,6 +685,7 @@ export const InvoiceWorkspace: React.FC = () => {
           <TemplateGallery
             data={invoiceData}
             customization={customization}
+            availableTemplates={availableTemplates}
             canRemoveWatermark={isPaidSubscriber}
             onSelectTemplate={handleSelectFromGallery}
           />
@@ -641,7 +741,7 @@ export const InvoiceWorkspace: React.FC = () => {
                     }
                     className="border border-[#D1D5DB] bg-white px-2 py-1 text-xs font-semibold text-[#111827] rounded focus:border-[#1D4ED8] focus:outline-none truncate max-w-[175px]"
                   >
-                    {INVOICE_TEMPLATES.map((t) => (
+                    {availableTemplates.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
                       </option>
@@ -679,6 +779,7 @@ export const InvoiceWorkspace: React.FC = () => {
                 <InvoiceEditorForm
                   data={invoiceData}
                   customization={customization}
+                  availableTemplates={availableTemplates}
                   isPaidSubscriber={isPaidSubscriber}
                   onRequestWatermarkRemoval={() => openPlansModal("watermark")}
                   onChangeData={setInvoiceData}
@@ -709,7 +810,7 @@ export const InvoiceWorkspace: React.FC = () => {
                       {currentTemplate.name}
                     </span>
                     <span className="text-[#6B7280] ml-1.5">
-                      ({currentTemplateIndex + 1} / {INVOICE_TEMPLATES.length})
+                      ({currentTemplateIndex + 1} / {availableTemplates.length})
                     </span>
                   </div>
                   <button
@@ -831,6 +932,7 @@ export const InvoiceWorkspace: React.FC = () => {
         open={plansModalOpen}
         initialReason={plansModalReason}
         user={user}
+        publicSettings={publicSettings}
         onClose={() => setPlansModalOpen(false)}
         onAuthChange={handleAuthChange}
       />

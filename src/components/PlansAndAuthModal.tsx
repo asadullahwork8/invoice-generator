@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   X,
@@ -11,6 +11,9 @@ import {
   Loader2,
   CheckSquare,
   AlertCircle,
+  Copy,
+  Upload,
+  Image as ImageIcon,
 } from "lucide-react";
 import {
   getPlanDisplayName,
@@ -18,6 +21,7 @@ import {
   SUBSCRIPTION_PLANS,
 } from "@/lib/plans";
 import { UserProfile } from "@/types/invoice";
+import { PaymentAccountConfig, SystemSettings } from "@/types/admin";
 
 export type PlansModalReason = "plans" | "watermark" | "history" | "quota" | "login";
 
@@ -25,6 +29,7 @@ interface PlansAndAuthModalProps {
   open: boolean;
   initialReason: PlansModalReason;
   user: UserProfile | null;
+  publicSettings: SystemSettings;
   onClose: () => void;
   onAuthChange: (user: UserProfile | null) => void;
 }
@@ -33,6 +38,41 @@ type ModalStep = "plans" | "auth" | "checkout" | "submitted";
 
 const inputCls =
   "w-full border border-[#D1D5DB] bg-white px-3 py-2 text-sm text-[#111827] placeholder:text-[#9CA3AF] rounded focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15";
+
+async function compressReceiptImage(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === "string"
+        ? resolve(reader.result)
+        : reject(new Error("Could not read image."));
+    reader.onerror = () => reject(new Error("Could not read image."));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new window.Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Invalid image file."));
+    el.src = dataUrl;
+  });
+
+  const maxWidth = 1000;
+  const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return dataUrl;
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL("image/jpeg", 0.78);
+}
 
 export const PlansAndAuthModal: React.FC<PlansAndAuthModalProps> = (props) => {
   if (!props.open) return null;
@@ -43,9 +83,40 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
   open,
   initialReason,
   user,
+  publicSettings,
   onClose,
   onAuthChange,
 }) => {
+  const activePaymentAccounts: PaymentAccountConfig[] = useMemo(() => {
+    const enabled = publicSettings.paymentAccounts.filter((a) => a.enabled);
+    return enabled.length > 0 ? enabled : publicSettings.paymentAccounts;
+  }, [publicSettings.paymentAccounts]);
+
+  const dynamicPlans: PlanDefinition[] = useMemo(() => {
+    return SUBSCRIPTION_PLANS.map((base) => {
+      const override = publicSettings.plans[base.id];
+      const pricePkr = override?.pricePkr ?? base.pricePkr;
+      const dailyLimit =
+        override !== undefined ? override.dailyLimit : base.dailyLimit;
+      const dailyLimitLabel =
+        dailyLimit === null
+          ? "Unlimited invoices / day"
+          : `${dailyLimit} invoices / day`;
+      return {
+        ...base,
+        pricePkr,
+        dailyLimit,
+        dailyLimitLabel,
+        features: [
+          dailyLimit === null
+            ? "Unlimited invoices per day (no daily cap)"
+            : `${dailyLimit} invoices per day from one IP address`,
+          ...base.features.slice(1),
+        ],
+      };
+    });
+  }, [publicSettings.plans]);
+
   const [step, setStep] = useState<ModalStep>(
     initialReason === "login" ? "auth" : "plans"
   );
@@ -56,13 +127,25 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
-  const [paymentMethod, setPaymentMethod] = useState("JazzCash");
+  const [selectedMethodId, setSelectedMethodId] = useState<string>(
+    activePaymentAccounts[0]?.id || "easypaisa"
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [transactionRef, setTransactionRef] = useState("");
   const [phone, setPhone] = useState("");
+  const [receiptDataUrl, setReceiptDataUrl] = useState<string | null>(null);
+  const [receiptFileName, setReceiptFileName] = useState<string>("");
+  const [compressingImage, setCompressingImage] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedMessage, setSubmittedMessage] = useState<string>("");
+
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeAccount =
+    activePaymentAccounts.find((a) => a.id === selectedMethodId) ??
+    activePaymentAccounts[0];
 
   useEffect(() => {
     if (!open) return;
@@ -79,7 +162,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
       : initialReason === "history"
       ? "Invoice History is included with Basic, Pro, and Premium plans. Choose a plan and log in to unlock it."
       : initialReason === "quota"
-      ? "Upgrade your daily invoice limit (15/day, 25/day, or Unlimited) by selecting a plan below."
+      ? "Upgrade your daily invoice limit by selecting a plan below."
       : null;
 
   const handleChoosePlan = (plan: PlanDefinition) => {
@@ -89,6 +172,44 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
       setStep("auth");
     } else {
       setStep("checkout");
+    }
+  };
+
+  const handleCopyNumber = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleReceiptChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid PNG, JPG, or WebP receipt screenshot.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setError("Please upload an image smaller than 8 MB.");
+      return;
+    }
+
+    setCompressingImage(true);
+    try {
+      const compressed = await compressReceiptImage(file);
+      setReceiptDataUrl(compressed);
+      setReceiptFileName(file.name);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to process receipt image."
+      );
+    } finally {
+      setCompressingImage(false);
+      e.target.value = "";
     }
   };
 
@@ -144,9 +265,10 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: selectedPlan.id,
-          paymentMethod,
+          paymentMethod: activeAccount?.label || selectedMethodId,
           transactionRef,
           phone,
+          receiptImageDataUrl: receiptDataUrl,
         }),
       });
       const data = await res.json();
@@ -181,7 +303,11 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
     >
       <div
         className={`w-full ${
-          step === "plans" ? "max-w-4xl" : "max-w-md"
+          step === "plans"
+            ? "max-w-4xl"
+            : step === "checkout"
+            ? "max-w-xl"
+            : "max-w-md"
         } border border-[#D1D5DB] bg-white shadow-xl rounded-md overflow-hidden my-auto`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -220,7 +346,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
                     ? "Sign In to InvoiceDesk"
                     : "Create Your Account"
                   : step === "checkout"
-                  ? `Subscribe to ${selectedPlan?.name} Plan`
+                  ? `Transfer & Subscribe — ${selectedPlan?.name} Plan`
                   : "Subscription Request Submitted"}
               </h2>
               <p className="text-xs text-[#6B7280]">
@@ -230,7 +356,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
                   ? "Log in or register to link your subscription and remove watermarks."
                   : step === "checkout"
                   ? `${selectedPlan?.pricePkr} PKR / month · ${selectedPlan?.dailyLimitLabel}`
-                  : "Your request has been saved to our database."}
+                  : "Your request has been saved to our database for review."}
               </p>
             </div>
           </div>
@@ -246,7 +372,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6">
+        <div className="p-6 max-h-[82vh] overflow-y-auto">
           {error && (
             <div className="mb-4 border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 rounded text-xs text-[#991B1B] flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-[#B91C1C]" />
@@ -265,7 +391,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {SUBSCRIPTION_PLANS.map((plan) => {
+                {dynamicPlans.map((plan) => {
                   const isCurrent = user?.plan === plan.id;
                   const isPending = user?.pendingPlan === plan.id;
 
@@ -350,8 +476,9 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
 
               <div className="mt-5 pt-4 border-t border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#6B7280]">
                 <div>
-                  <strong className="text-[#111827]">Free Tier:</strong> 0 PKR · 7
-                  invoices/day per IP · Includes InvoiceDesk watermark · History locked
+                  <strong className="text-[#111827]">Free Tier:</strong> 0 PKR ·{" "}
+                  {publicSettings.freeDailyLimit} invoices/day per IP · Includes
+                  InvoiceDesk watermark · History locked
                 </div>
                 {!user ? (
                   <button
@@ -485,82 +612,227 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: SUBSCRIPTION CHECKOUT / REQUEST */}
+          {/* STEP 3: COMPANY PAYMENT DETAILS TABS + TRANSACTION ID + OPTIONAL RECEIPT IMAGE */}
           {step === "checkout" && selectedPlan && user && (
             <form onSubmit={handleSubscriptionSubmit} className="space-y-4">
-              <div className="border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 rounded space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-[#6B7280]">Account</span>
-                  <span className="font-semibold text-[#111827]">
-                    {user.email}
-                  </span>
+              {/* Plan Summary */}
+              <div className="border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 rounded flex items-center justify-between text-xs">
+                <div>
+                  <div className="font-bold text-[#111827]">
+                    {selectedPlan.name} Plan ({selectedPlan.dailyLimitLabel})
+                  </div>
+                  <div className="text-[#6B7280] mt-0.5">
+                    Account: {user.email}
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[#6B7280]">Plan</span>
-                  <span className="font-semibold text-[#111827]">
-                    {selectedPlan.name} ({selectedPlan.dailyLimitLabel})
-                  </span>
-                </div>
-                <div className="flex justify-between pt-1.5 border-t border-[#E5E7EB]">
-                  <span className="font-semibold text-[#111827]">Total Due</span>
-                  <span className="font-bold text-[#1D4ED8]">
-                    {selectedPlan.pricePkr} PKR / month
-                  </span>
+                <div className="text-right">
+                  <div className="text-base font-extrabold text-[#1D4ED8] tabular-nums">
+                    {selectedPlan.pricePkr} PKR
+                  </div>
+                  <div className="text-[11px] text-[#6B7280]">per month</div>
                 </div>
               </div>
 
+              {/* Company Payment Method Tabs */}
               <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Payment Method
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className={inputCls}
+                <div className="text-xs font-bold uppercase tracking-wider text-[#111827] mb-2">
+                  1. Select Company Payment Account & Transfer {selectedPlan.pricePkr} PKR
+                </div>
+
+                <div
+                  className="grid border border-[#D1D5DB] rounded overflow-hidden mb-3"
+                  style={{
+                    gridTemplateColumns: `repeat(${activePaymentAccounts.length}, minmax(0, 1fr))`,
+                  }}
                 >
-                  <option value="JazzCash">JazzCash</option>
-                  <option value="EasyPaisa">EasyPaisa</option>
-                  <option value="Bank Transfer (IBFT)">Bank Transfer (IBFT)</option>
-                  <option value="SadaPay / NayaPay">SadaPay / NayaPay</option>
-                </select>
+                  {activePaymentAccounts.map((acc, idx) => {
+                    const active = activeAccount?.id === acc.id;
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => setSelectedMethodId(acc.id)}
+                        className={`py-2 px-2 text-xs font-semibold transition-colors cursor-pointer truncate ${
+                          idx > 0 ? "border-l border-[#D1D5DB]" : ""
+                        } ${
+                          active
+                            ? "bg-[#1D4ED8] text-white"
+                            : "bg-white text-[#374151] hover:bg-[#F3F4F6]"
+                        }`}
+                      >
+                        {acc.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeAccount && (
+                  <div className="border border-[#BFDBFE] bg-[#EFF6FF]/60 p-4 rounded space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                          {activeAccount.label} — Company Details
+                        </div>
+                        <div className="text-sm font-bold text-[#111827] mt-0.5">
+                          {activeAccount.accountTitle}
+                        </div>
+                        {activeAccount.secondaryDetail && (
+                          <div className="text-[11px] text-[#4B5563]">
+                            {activeAccount.secondaryDetail}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyNumber(
+                            activeAccount.accountNumber,
+                            activeAccount.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1 border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111827] hover:bg-[#F3F4F6] rounded cursor-pointer shrink-0"
+                      >
+                        {copiedId === activeAccount.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-[#166534]" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="border border-[#D1D5DB] bg-white px-3 py-2 rounded font-mono text-sm font-bold text-[#111827] tracking-wide select-all">
+                      {activeAccount.accountNumber}
+                    </div>
+
+                    {activeAccount.instructions && (
+                      <p className="text-[11px] text-[#374151] leading-relaxed">
+                        {activeAccount.instructions}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Transaction Reference / Payment ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={transactionRef}
-                  onChange={(e) => setTransactionRef(e.target.value)}
-                  placeholder="Enter transfer reference or TID"
-                  className={inputCls}
-                />
-              </div>
+              {/* Transaction Details */}
+              <div className="space-y-3 pt-1">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#111827]">
+                  2. Submit Your Transfer Details
+                </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Contact / WhatsApp Number
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="03XX-XXXXXXX"
-                  className={inputCls}
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                      Transaction ID / Reference *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={transactionRef}
+                      onChange={(e) => setTransactionRef(e.target.value)}
+                      placeholder="e.g. TID-84920144"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#374151] mb-1">
+                      Contact / WhatsApp Number
+                    </label>
+                    <input
+                      type="text"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="03XX-XXXXXXX"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {/* Optional Receipt Image Upload */}
+                <div>
+                  <label className="block text-xs font-medium text-[#374151] mb-1">
+                    Payment Receipt Screenshot{" "}
+                    <span className="text-[#6B7280] font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    ref={receiptInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleReceiptChange}
+                    className="hidden"
+                  />
+
+                  {receiptDataUrl ? (
+                    <div className="border border-[#D1D5DB] bg-[#F9FAFB] p-3 rounded flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={receiptDataUrl}
+                          alt="Payment receipt preview"
+                          className="h-14 w-14 object-cover border border-[#D1D5DB] rounded bg-white shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#111827] truncate">
+                            {receiptFileName || "Receipt attached"}
+                          </div>
+                          <div className="text-[11px] text-[#166534]">
+                            Compressed & ready to submit
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReceiptDataUrl(null);
+                          setReceiptFileName("");
+                        }}
+                        className="px-2.5 py-1 border border-[#D1D5DB] bg-white text-[11px] font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] rounded cursor-pointer shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={compressingImage}
+                      onClick={() => receiptInputRef.current?.click()}
+                      className="w-full border border-dashed border-[#9CA3AF] bg-[#F9FAFB] hover:border-[#1D4ED8] hover:bg-[#EFF6FF]/40 py-4 px-4 rounded flex flex-col items-center justify-center gap-1.5 text-xs text-[#4B5563] transition-colors cursor-pointer"
+                    >
+                      {compressingImage ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin text-[#1D4ED8]" />
+                          <span>Optimizing screenshot...</span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5 font-semibold text-[#111827]">
+                            <Upload className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                            <span>Upload Payment Screenshot (Optional)</span>
+                          </div>
+                          <span className="text-[11px] text-[#6B7280] flex items-center gap-1">
+                            <ImageIcon className="h-3 w-3" />
+                            PNG, JPG, or WebP — helps faster verification
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || compressingImage}
                 className="w-full py-2.5 px-4 bg-[#1D4ED8] text-white text-xs font-semibold rounded hover:bg-[#1E40AF] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>
-                  Submit {selectedPlan.name} Subscription ({selectedPlan.pricePkr}{" "}
+                  Submit {selectedPlan.name} Subscription Query ({selectedPlan.pricePkr}{" "}
                   PKR)
                 </span>
               </button>
@@ -574,7 +846,7 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
                 <CheckSquare className="h-5 w-5 text-[#1D4ED8] shrink-0 mt-0.5" />
                 <div className="text-xs text-[#1E3A8A] leading-relaxed">
                   <div className="font-bold text-sm text-[#111827] mb-1">
-                    Request Received
+                    Query Submitted Successfully
                   </div>
                   {submittedMessage}
                 </div>

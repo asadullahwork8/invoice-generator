@@ -134,6 +134,8 @@ export interface QuotaStatus {
   resetAt: string | null;
   plan: PlanId;
   storageMode?: "mongodb" | "local-dev";
+  isBlocked?: boolean;
+  blockedReason?: string;
 }
 
 export interface UserProfile {
@@ -142,6 +144,8 @@ export interface UserProfile {
   email: string;
   plan: PlanId;
   pendingPlan?: Exclude<PlanId, "free"> | null;
+  isBlocked?: boolean;
+  blockedReason?: string;
   createdAt: string;
 }
 

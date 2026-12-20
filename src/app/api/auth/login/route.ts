@@ -31,9 +31,15 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
-    const message =
+    const rawMessage =
       error instanceof Error ? error.message : "Unable to sign in.";
-    const status = message.includes("Invalid email or password") ? 401 : 500;
-    return NextResponse.json({ error: message }, { status });
+    if (rawMessage.startsWith("ACCOUNT_BLOCKED:")) {
+      return NextResponse.json(
+        { error: rawMessage.replace("ACCOUNT_BLOCKED:", "").trim() },
+        { status: 403 }
+      );
+    }
+    const status = rawMessage.includes("Invalid email or password") ? 401 : 500;
+    return NextResponse.json({ error: rawMessage }, { status });
   }
 }

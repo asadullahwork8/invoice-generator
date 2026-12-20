@@ -4,6 +4,7 @@ import { calculateInvoiceTotals } from "@/lib/calculations";
 import { recordInvoiceGeneration } from "@/lib/invoice-store";
 import { getCurrentUserFromCookies } from "@/lib/auth-store";
 import { getPlanDisplayName, isPaidPlan } from "@/lib/plans";
+import { getBlockedIpRecord, getSystemSettings } from "@/lib/settings-store";
 import { InvoiceCustomization, InvoiceData } from "@/types/invoice";
 
 export async function POST(request: NextRequest) {
@@ -11,6 +12,36 @@ export async function POST(request: NextRequest) {
   const userAgent = request.headers.get("user-agent") || "unknown";
 
   try {
+    const [blockedIp, user, settings] = await Promise.all([
+      getBlockedIpRecord(clientIp),
+      getCurrentUserFromCookies(),
+      getSystemSettings(),
+    ]);
+
+    if (blockedIp) {
+      return NextResponse.json(
+        {
+          code: "IP_BLOCKED",
+          error: `Access from your IP address has been restricted.${
+            blockedIp.reason ? ` Reason: ${blockedIp.reason}` : ""
+          }`,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (user?.isBlocked) {
+      return NextResponse.json(
+        {
+          code: "USER_BLOCKED",
+          error: `Your account has been suspended.${
+            user.blockedReason ? ` Reason: ${user.blockedReason}` : ""
+          }`,
+        },
+        { status: 403 }
+      );
+    }
+
     const body = (await request.json()) as {
       invoiceData?: InvoiceData;
       customization?: InvoiceCustomization;
@@ -33,11 +64,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const user = await getCurrentUserFromCookies();
+    if (settings.disabledTemplates.includes(body.customization.templateId)) {
+      return NextResponse.json(
+        {
+          code: "TEMPLATE_DISABLED",
+          error:
+            "This invoice template is currently disabled by the administrator. Please choose another template.",
+        },
+        { status: 400 }
+      );
+    }
+
     const plan = user?.plan ?? "free";
     const paid = isPaidPlan(plan);
 
-    // Server-side enforcement: free users cannot strip watermark
     const sanitizedCustomization: InvoiceCustomization = {
       ...body.customization,
       removeWatermark: paid ? Boolean(body.customization.removeWatermark) : false,
@@ -59,7 +99,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (!result.allowed) {
-      const limitNum = result.quota.limit ?? 7;
+      const limitNum = result.quota.limit ?? settings.freeDailyLimit;
       return NextResponse.json(
         {
           code: "QUOTA_EXCEEDED",

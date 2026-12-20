@@ -2,13 +2,14 @@
 
 import React, { useMemo, useState } from "react";
 import { Check } from "lucide-react";
-import { INVOICE_TEMPLATES, TemplateMeta } from "@/lib/templates";
+import { TemplateMeta } from "@/lib/templates";
 import { InvoiceCustomization, InvoiceData, TemplateId } from "@/types/invoice";
 import { InvoiceTemplateRenderer } from "@/components/templates/InvoiceTemplateRenderer";
 
 interface TemplateGalleryProps {
   data: InvoiceData;
   customization: InvoiceCustomization;
+  availableTemplates: TemplateMeta[];
   canRemoveWatermark: boolean;
   onSelectTemplate: (template: TemplateMeta, applyRecommendedStyle: boolean) => void;
 }
@@ -16,6 +17,7 @@ interface TemplateGalleryProps {
 export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   data,
   customization,
+  availableTemplates,
   canRemoveWatermark,
   onSelectTemplate,
 }) => {
@@ -23,21 +25,21 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   const [keepCustomColor, setKeepCustomColor] = useState<boolean>(false);
 
   const categories = useMemo(() => {
-    const unique = Array.from(new Set(INVOICE_TEMPLATES.map((t) => t.category)));
+    const unique = Array.from(new Set(availableTemplates.map((t) => t.category)));
     return ["All", ...unique];
-  }, []);
+  }, [availableTemplates]);
 
   const filtered = useMemo(() => {
-    if (selectedCategory === "All") return INVOICE_TEMPLATES;
-    return INVOICE_TEMPLATES.filter((t) => t.category === selectedCategory);
-  }, [selectedCategory]);
+    if (selectedCategory === "All") return availableTemplates;
+    return availableTemplates.filter((t) => t.category === selectedCategory);
+  }, [selectedCategory, availableTemplates]);
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E5E7EB] pb-5 mb-6">
         <div>
           <h1 className="text-xl font-bold text-[#111827] tracking-tight">
-            Built-in Invoice Templates ({INVOICE_TEMPLATES.length})
+            Built-in Invoice Templates ({availableTemplates.length})
           </h1>
           <p className="text-sm text-[#4B5563] mt-1">
             Every template renders live with your current invoice data and can be customized with your colors, font, and sections.

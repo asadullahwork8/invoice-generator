@@ -2,7 +2,8 @@ import { promises as fs } from "fs";
 import path from "path";
 import crypto from "crypto";
 import { getMongoDb, isMongoConfigured } from "@/lib/mongodb";
-import { getDailyLimitForPlan, PlanId } from "@/lib/plans";
+import { PlanId } from "@/lib/plans";
+import { getDynamicDailyLimit, getSystemSettings } from "@/lib/settings-store";
 import {
   HistoryInvoiceItem,
   InvoiceCustomization,
@@ -59,9 +60,9 @@ async function writeLocalRecords(records: StoredDocument[]): Promise<void> {
 function buildQuotaStatus(
   timestampsInWindow: Date[],
   plan: PlanId,
+  limit: number | null,
   storageMode: "mongodb" | "local-dev"
 ): QuotaStatus {
-  const limit = getDailyLimitForPlan(plan);
   const used = timestampsInWindow.length;
   const isUnlimited = limit === null;
   const remaining = isUnlimited ? null : Math.max(0, limit - used);
@@ -90,6 +91,8 @@ export async function getQuotaForIp(
   plan: PlanId = "free"
 ): Promise<QuotaStatus> {
   const cutoff = new Date(Date.now() - QUOTA_WINDOW_MS);
+  const settings = await getSystemSettings();
+  const limit = getDynamicDailyLimit(plan, settings);
 
   if (shouldUseMongo()) {
     const db = await getMongoDb();
@@ -104,7 +107,7 @@ export async function getQuotaForIp(
     const timestamps = docs.map((d) =>
       d.createdAt instanceof Date ? d.createdAt : new Date(d.createdAt)
     );
-    return buildQuotaStatus(timestamps, plan, "mongodb");
+    return buildQuotaStatus(timestamps, plan, limit, "mongodb");
   }
 
   const localRecords = await readLocalRecords();
@@ -117,7 +120,7 @@ export async function getQuotaForIp(
     .map((r) => new Date(r.createdAt))
     .sort((a, b) => a.getTime() - b.getTime());
 
-  return buildQuotaStatus(timestamps, plan, "local-dev");
+  return buildQuotaStatus(timestamps, plan, limit, "local-dev");
 }
 
 export interface SaveInvoiceInput {
