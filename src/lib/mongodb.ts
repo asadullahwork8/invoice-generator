@@ -24,7 +24,10 @@ export async function getMongoDb(): Promise<Db> {
       maxPoolSize: 10,
       serverSelectionTimeoutMS: 8000,
     });
-    globalThis._mongoClientPromise = client.connect();
+    globalThis._mongoClientPromise = client.connect().catch((err) => {
+      globalThis._mongoClientPromise = undefined;
+      throw err;
+    });
   }
 
   const client = await globalThis._mongoClientPromise;
