@@ -1,36 +1,63 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# InvoiceDesk — Customizable Next.js Invoice Generator
 
-## Getting Started
+A clean, practical invoice generator built with **Next.js (App Router)**, **Tailwind CSS**, and **MongoDB**, ready for free-tier deployment on **Vercel** + **MongoDB Atlas (M0 Free Tier)**.
 
-First, run the development server:
+## Features
+
+- **12 Built-in Customizable Invoice Templates**:
+  1. Classic Ledger
+  2. Executive Band
+  3. Swiss Grid
+  4. Sidebar Stripe
+  5. Minimal Monochrome
+  6. Corporate Split
+  7. Editorial Serif
+  8. Technical Spec
+  9. Top Accent Bar
+  10. Dark Header Prestige
+  11. Boxed Statement
+  12. Modern Studio
+- **Full Customization**: Company logo upload, custom prominent accent colors (presets + hex color picker), typography (`Sans`, `Serif`, `Mono`), spacing density, 10 currencies, dynamic line items, tax/VAT/GST, percentage or fixed discount, shipping, amount paid, payment details, notes, terms, and optional signature line.
+- **IP-Based Daily Quota (7 Invoices / 24 Hours)**:
+  - Each IP address can generate up to **7 invoices per rolling 24-hour window**.
+  - Once the quota is reached, further generation requests return HTTP `429` and display when the next slot unlocks (after 24 hours).
+- **MongoDB Storage & Gated Invoice History**:
+  - Every generated invoice (full invoice payload, template, customization, calculated totals, client IP, user agent, timestamp) is saved to the `invoices` collection in MongoDB for admin/owner access.
+  - Free users do **not** have access to Invoice History. Clicking the **History Invoices** tab opens a modal informing them they are a free user and must purchase a plan before accessing history.
+- **Zero-Cost PDF Export**: Client-side high-DPI A4 PDF generation (`html2canvas-pro` + `jsPDF`) and clean `@media print` support — no heavy server-side Chromium needed, keeping Vercel Hobby hosting completely free.
+
+## Local Development
 
 ```bash
+npm install
+cp .env.example .env.local
+# Add your MONGODB_URI in .env.local (optional during local dev; falls back to .local-data/invoices.json if omitted)
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Free Deployment on Vercel + MongoDB Atlas
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Create a Free MongoDB Atlas Database**:
+   - Sign up at [mongodb.com/atlas](https://www.mongodb.com/atlas) and create an **M0 Free** cluster.
+   - Under **Database Access**, create a database user with read/write permissions.
+   - Under **Network Access**, allow access from anywhere (`0.0.0.0/0`) so Vercel serverless functions can connect.
+   - Click **Connect -> Drivers** and copy your `MONGODB_URI` connection string.
 
-## Learn More
+2. **Deploy to Vercel (Hobby Free Tier)**:
+   - Push this repository to GitHub, GitLab, or Bitbucket.
+   - Import the repository in [vercel.com](https://vercel.com).
+   - Add the following Environment Variables in Vercel Project Settings:
+     - `MONGODB_URI` — your MongoDB Atlas connection string (required in production)
+     - `MONGODB_DB` — optional database name (defaults to `invoice_generator`)
+     - `ADMIN_API_KEY` — optional secret key if you want to query `GET /api/admin/invoices` via header `x-admin-key`
+   - Click **Deploy**.
 
-To learn more about Next.js, take a look at the following resources:
+## Accessing Stored Invoices (Owner)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+All generated invoices are stored in MongoDB under `<MONGODB_DB>.invoices`. You can inspect them directly in **MongoDB Atlas -> Browse Collections**, or query:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+curl -H "x-admin-key: YOUR_ADMIN_API_KEY" https://your-app.vercel.app/api/admin/invoices
+```

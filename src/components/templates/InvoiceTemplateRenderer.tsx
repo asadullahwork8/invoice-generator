@@ -1,0 +1,2233 @@
+"use client";
+
+import React from "react";
+import {
+  calculateInvoiceTotals,
+  formatDateDisplay,
+  formatMoney,
+} from "@/lib/calculations";
+import {
+  InvoiceCustomization,
+  InvoiceData,
+  InvoiceTotals,
+  PartyInfo,
+} from "@/types/invoice";
+
+interface RendererProps {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  id?: string;
+}
+
+function getFontStack(font: InvoiceCustomization["fontFamily"]): string {
+  switch (font) {
+    case "serif":
+      return 'Georgia, "Times New Roman", Cambria, serif';
+    case "mono":
+      return '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace';
+    default:
+      return '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  }
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.replace("#", "").trim();
+  if (cleaned.length !== 6) return `rgba(29, 78, 216, ${alpha})`;
+  const r = parseInt(cleaned.slice(0, 2), 16);
+  const g = parseInt(cleaned.slice(2, 4), 16);
+  const b = parseInt(cleaned.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(29, 78, 216, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function PartyLines({
+  party,
+  light = false,
+  align = "left",
+}: {
+  party: PartyInfo;
+  light?: boolean;
+  align?: "left" | "right";
+}) {
+  const primaryColor = light ? "#FFFFFF" : "#111827";
+  const secondaryColor = light ? "rgba(255,255,255,0.82)" : "#4B5563";
+  const lines = [
+    party.name && party.company ? party.name : "",
+    party.address,
+    party.cityStateZip,
+    party.country,
+    party.email,
+    party.phone,
+    party.website,
+    party.taxId ? `Tax ID: ${party.taxId}` : "",
+  ].filter(Boolean);
+
+  const heading = party.company || party.name || "—";
+
+  return (
+    <div style={{ textAlign: align, lineHeight: 1.48 }}>
+      <div
+        style={{
+          fontWeight: 700,
+          fontSize: "13.5px",
+          color: primaryColor,
+          marginBottom: "3px",
+        }}
+      >
+        {heading}
+      </div>
+      {lines.map((line, i) => (
+        <div
+          key={`${line}-${i}`}
+          style={{ fontSize: "11.5px", color: secondaryColor }}
+        >
+          {line}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LogoBlock({
+  data,
+  customization,
+  maxHeight = 44,
+}: {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  maxHeight?: number;
+}) {
+  if (!customization.showLogo || !data.sender.logoDataUrl) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={data.sender.logoDataUrl}
+      alt={data.sender.company || "Company Logo"}
+      style={{
+        maxHeight: `${maxHeight}px`,
+        maxWidth: "170px",
+        objectFit: "contain",
+        display: "block",
+        marginBottom: "8px",
+      }}
+    />
+  );
+}
+
+interface TableVariantProps {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  accent: string;
+  cellPad: string;
+  variant:
+    | "classic"
+    | "filled-header"
+    | "minimal-lines"
+    | "striped"
+    | "grid-bordered"
+    | "dark-header"
+    | "double-rule";
+}
+
+function ItemsTable({
+  data,
+  customization,
+  accent,
+  cellPad,
+  variant,
+}: TableVariantProps) {
+  const headerStyles: Record<TableVariantProps["variant"], React.CSSProperties> = {
+    classic: {
+      borderTop: `2px solid ${accent}`,
+      borderBottom: `1px solid ${accent}`,
+      backgroundColor: hexToRgba(accent, 0.05),
+      color: "#111827",
+    },
+    "filled-header": {
+      backgroundColor: accent,
+      color: "#FFFFFF",
+    },
+    "minimal-lines": {
+      borderBottom: "2px solid #111827",
+      color: "#111827",
+      backgroundColor: "transparent",
+    },
+    striped: {
+      backgroundColor: "#F3F4F6",
+      borderTop: "1px solid #D1D5DB",
+      borderBottom: "1px solid #D1D5DB",
+      color: "#111827",
+    },
+    "grid-bordered": {
+      backgroundColor: "#F8FAFC",
+      border: "1px solid #CBD5E1",
+      color: "#0F172A",
+    },
+    "dark-header": {
+      backgroundColor: "#111827",
+      color: "#FFFFFF",
+    },
+    "double-rule": {
+      borderTop: "3px double #111827",
+      borderBottom: "1px solid #111827",
+      color: "#111827",
+      backgroundColor: "transparent",
+    },
+  };
+
+  const isGrid = variant === "grid-bordered";
+  const isStriped = variant === "striped";
+
+  return (
+    <table
+      style={{
+        width: "100%",
+        borderCollapse: "collapse",
+        fontSize: "12px",
+        tableLayout: "fixed",
+      }}
+    >
+      <thead>
+        <tr style={headerStyles[variant]}>
+          <th
+            style={{
+              textAlign: "left",
+              padding: cellPad,
+              width: "48%",
+              fontWeight: 600,
+              fontSize: "10.5px",
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+              border: isGrid ? "1px solid #CBD5E1" : undefined,
+            }}
+          >
+            Description
+          </th>
+          <th
+            style={{
+              textAlign: "right",
+              padding: cellPad,
+              width: "14%",
+              fontWeight: 600,
+              fontSize: "10.5px",
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+              border: isGrid ? "1px solid #CBD5E1" : undefined,
+            }}
+          >
+            Qty
+          </th>
+          <th
+            style={{
+              textAlign: "right",
+              padding: cellPad,
+              width: "19%",
+              fontWeight: 600,
+              fontSize: "10.5px",
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+              border: isGrid ? "1px solid #CBD5E1" : undefined,
+            }}
+          >
+            Unit Price
+          </th>
+          <th
+            style={{
+              textAlign: "right",
+              padding: cellPad,
+              width: "19%",
+              fontWeight: 600,
+              fontSize: "10.5px",
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+              border: isGrid ? "1px solid #CBD5E1" : undefined,
+            }}
+          >
+            Amount
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.items.map((item, idx) => {
+          const lineTotal =
+            Math.max(0, Number(item.quantity) || 0) *
+            Math.max(0, Number(item.unitPrice) || 0);
+          return (
+            <tr
+              key={item.id}
+              style={{
+                backgroundColor:
+                  isStriped && idx % 2 === 1 ? "#F9FAFB" : "transparent",
+                borderBottom: isGrid ? undefined : "1px solid #E5E7EB",
+              }}
+            >
+              <td
+                style={{
+                  padding: cellPad,
+                  verticalAlign: "top",
+                  border: isGrid ? "1px solid #CBD5E1" : undefined,
+                  wordBreak: "break-word",
+                }}
+              >
+                <div style={{ fontWeight: 600, color: "#111827" }}>
+                  {item.description || "Untitled Line Item"}
+                </div>
+                {customization.showItemDetails && item.details && (
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "#6B7280",
+                      marginTop: "2px",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {item.details}
+                  </div>
+                )}
+              </td>
+              <td
+                style={{
+                  padding: cellPad,
+                  textAlign: "right",
+                  verticalAlign: "top",
+                  color: "#374151",
+                  fontVariantNumeric: "tabular-nums",
+                  border: isGrid ? "1px solid #CBD5E1" : undefined,
+                }}
+              >
+                {item.quantity}
+                {item.unit ? (
+                  <span style={{ color: "#6B7280", fontSize: "10.5px" }}>
+                    {" "}
+                    {item.unit}
+                  </span>
+                ) : null}
+              </td>
+              <td
+                style={{
+                  padding: cellPad,
+                  textAlign: "right",
+                  verticalAlign: "top",
+                  color: "#374151",
+                  fontVariantNumeric: "tabular-nums",
+                  border: isGrid ? "1px solid #CBD5E1" : undefined,
+                }}
+              >
+                {formatMoney(item.unitPrice, data.currency)}
+              </td>
+              <td
+                style={{
+                  padding: cellPad,
+                  textAlign: "right",
+                  verticalAlign: "top",
+                  fontWeight: 600,
+                  color: "#111827",
+                  fontVariantNumeric: "tabular-nums",
+                  border: isGrid ? "1px solid #CBD5E1" : undefined,
+                }}
+              >
+                {formatMoney(lineTotal, data.currency)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function TotalsBlock({
+  data,
+  customization,
+  totals,
+  accent,
+  styleVariant = "standard",
+}: {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  totals: InvoiceTotals;
+  accent: string;
+  styleVariant?: "standard" | "tinted" | "solid-total" | "boxed" | "minimal";
+}) {
+  const rows: { label: string; value: string; subtle?: boolean }[] = [
+    { label: "Subtotal", value: formatMoney(totals.subtotal, data.currency) },
+  ];
+
+  if (customization.showDiscount && totals.discountAmount > 0) {
+    const suffix =
+      data.discountType === "percent" ? ` (${data.discountValue}%)` : "";
+    rows.push({
+      label: `Discount${suffix}`,
+      value: `-${formatMoney(totals.discountAmount, data.currency)}`,
+      subtle: true,
+    });
+  }
+
+  if (customization.showTax) {
+    rows.push({
+      label: `${data.taxLabel || "Tax"} (${data.taxRate || 0}%)`,
+      value: formatMoney(totals.taxAmount, data.currency),
+    });
+  }
+
+  if (customization.showShipping && totals.shippingAmount > 0) {
+    rows.push({
+      label: "Shipping / Handling",
+      value: formatMoney(totals.shippingAmount, data.currency),
+    });
+  }
+
+  const containerStyle: React.CSSProperties =
+    styleVariant === "boxed"
+      ? {
+          border: "1px solid #CBD5E1",
+          padding: "14px 16px",
+          backgroundColor: "#F8FAFC",
+        }
+      : styleVariant === "tinted"
+      ? {
+          backgroundColor: hexToRgba(accent, 0.06),
+          borderLeft: `3px solid ${accent}`,
+          padding: "14px 16px",
+        }
+      : {};
+
+  return (
+    <div style={{ width: "280px", ...containerStyle }}>
+      {rows.map((r) => (
+        <div
+          key={r.label}
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            padding: "5px 0",
+            fontSize: "12px",
+            color: r.subtle ? "#6B7280" : "#374151",
+            borderBottom:
+              styleVariant === "minimal" ? "1px solid #F3F4F6" : "none",
+          }}
+        >
+          <span>{r.label}</span>
+          <span style={{ fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>
+            {r.value}
+          </span>
+        </div>
+      ))}
+
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginTop: "8px",
+          padding:
+            styleVariant === "solid-total" ? "10px 12px" : "10px 0 4px 0",
+          backgroundColor:
+            styleVariant === "solid-total" ? accent : "transparent",
+          color: styleVariant === "solid-total" ? "#FFFFFF" : "#111827",
+          borderTop:
+            styleVariant === "solid-total"
+              ? "none"
+              : `2px solid ${styleVariant === "minimal" ? "#111827" : accent}`,
+          fontWeight: 700,
+          fontSize: "14.5px",
+        }}
+      >
+        <span>Total</span>
+        <span
+          style={{
+            fontVariantNumeric: "tabular-nums",
+            color:
+              styleVariant === "solid-total"
+                ? "#FFFFFF"
+                : styleVariant === "minimal"
+                ? accent
+                : "#111827",
+          }}
+        >
+          {formatMoney(totals.total, data.currency)}
+        </span>
+      </div>
+
+      {customization.showAmountPaid && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              padding: "6px 0 3px 0",
+              fontSize: "12px",
+              color: "#4B5563",
+            }}
+          >
+            <span>Amount Paid</span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              -{formatMoney(totals.amountPaid, data.currency)}
+            </span>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              padding: "6px 0 0 0",
+              fontSize: "13px",
+              fontWeight: 700,
+              color: accent,
+              borderTop: "1px solid #E5E7EB",
+            }}
+          >
+            <span>Balance Due</span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {formatMoney(totals.balanceDue, data.currency)}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function FooterSections({
+  data,
+  customization,
+  accent,
+}: {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  accent: string;
+}) {
+  const hasPayment = customization.showPaymentDetails && data.paymentDetails.trim();
+  const hasNotes = customization.showNotes && data.notes.trim();
+  const hasTerms = customization.showTerms && data.terms.trim();
+  const hasSig =
+    customization.showSignature &&
+    (data.signatureName.trim() || data.signatureTitle.trim());
+
+  if (!hasPayment && !hasNotes && !hasTerms && !hasSig) return null;
+
+  return (
+    <div
+      style={{
+        marginTop: "28px",
+        paddingTop: "18px",
+        borderTop: "1px solid #E5E7EB",
+        display: "flex",
+        flexDirection: "column",
+        gap: "16px",
+      }}
+    >
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: hasPayment && (hasNotes || hasTerms) ? "1fr 1fr" : "1fr",
+          gap: "24px",
+        }}
+      >
+        {hasPayment && (
+          <div>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: accent,
+                marginBottom: "5px",
+              }}
+            >
+              Payment Details
+            </div>
+            <div
+              style={{
+                fontSize: "11px",
+                color: "#374151",
+                whiteSpace: "pre-line",
+                lineHeight: 1.5,
+              }}
+            >
+              {data.paymentDetails}
+            </div>
+          </div>
+        )}
+
+        {(hasNotes || hasTerms) && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {hasNotes && (
+              <div>
+                <div
+                  style={{
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    color: "#374151",
+                    marginBottom: "4px",
+                  }}
+                >
+                  Notes
+                </div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "#4B5563",
+                    whiteSpace: "pre-line",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {data.notes}
+                </div>
+              </div>
+            )}
+
+            {hasTerms && (
+              <div>
+                <div
+                  style={{
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    color: "#374151",
+                    marginBottom: "4px",
+                  }}
+                >
+                  Terms & Conditions
+                </div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    color: "#6B7280",
+                    whiteSpace: "pre-line",
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {data.terms}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {hasSig && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "12px",
+          }}
+        >
+          <div style={{ width: "220px", textAlign: "left" }}>
+            <div
+              style={{
+                borderBottom: "1px solid #374151",
+                height: "28px",
+                marginBottom: "6px",
+              }}
+            />
+            <div style={{ fontSize: "12px", fontWeight: 600, color: "#111827" }}>
+              {data.signatureName || "Authorized Signatory"}
+            </div>
+            {data.signatureTitle && (
+              <div style={{ fontSize: "10.5px", color: "#6B7280" }}>
+                {data.signatureTitle}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MetaRows({
+  data,
+  customization,
+  light = false,
+  align = "right",
+}: {
+  data: InvoiceData;
+  customization: InvoiceCustomization;
+  light?: boolean;
+  align?: "left" | "right";
+}) {
+  const labelColor = light ? "rgba(255,255,255,0.72)" : "#6B7280";
+  const valColor = light ? "#FFFFFF" : "#111827";
+
+  const entries: [string, string][] = [
+    ["Invoice #", data.invoiceNumber || "—"],
+    ["Issue Date", formatDateDisplay(data.issueDate)],
+    ["Due Date", formatDateDisplay(data.dueDate)],
+  ];
+  if (data.paymentTerms) entries.push(["Terms", data.paymentTerms]);
+  if (customization.showPoNumber && data.poNumber) {
+    entries.push(["PO Number", data.poNumber]);
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+      {entries.map(([label, val]) => (
+        <div
+          key={label}
+          style={{
+            display: "flex",
+            justifyContent: align === "right" ? "flex-end" : "space-between",
+            gap: "14px",
+            fontSize: "11.5px",
+          }}
+        >
+          <span style={{ color: labelColor }}>{label}:</span>
+          <span
+            style={{
+              color: valColor,
+              fontWeight: 600,
+              fontVariantNumeric: "tabular-nums",
+              minWidth: "96px",
+              textAlign: "right",
+            }}
+          >
+            {val}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
+  data,
+  customization,
+  id,
+}) => {
+  const totals = calculateInvoiceTotals(data, customization);
+  const accent = customization.accentColor || "#1D4ED8";
+  const fontFamily = getFontStack(customization.fontFamily);
+  const cellPad =
+    customization.density === "compact"
+      ? "7px 9px"
+      : customization.density === "spacious"
+      ? "13px 12px"
+      : "10px 10px";
+  const pagePad =
+    customization.density === "compact"
+      ? "34px 38px"
+      : customization.density === "spacious"
+      ? "52px 52px"
+      : "44px 46px";
+
+  const sheetBase: React.CSSProperties = {
+    width: "794px",
+    minHeight: "1123px",
+    backgroundColor: "#FFFFFF",
+    color: "#111827",
+    fontFamily,
+    boxSizing: "border-box",
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+  };
+
+  const title = data.documentTitle || "INVOICE";
+  const dueDisplay = customization.showAmountPaid
+    ? totals.balanceDue
+    : totals.total;
+
+  // TEMPLATE 1: CLASSIC LEDGER
+  if (customization.templateId === "classic-ledger") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            paddingBottom: "22px",
+            borderBottom: `3px solid ${accent}`,
+          }}
+        >
+          <div>
+            <LogoBlock data={data} customization={customization} />
+            <PartyLines party={data.sender} />
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div
+              style={{
+                fontSize: "28px",
+                fontWeight: 800,
+                letterSpacing: "0.04em",
+                color: accent,
+                lineHeight: 1.1,
+                marginBottom: "12px",
+              }}
+            >
+              {title}
+            </div>
+            <MetaRows data={data} customization={customization} />
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            margin: "24px 0 26px 0",
+          }}
+        >
+          <div>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: accent,
+                marginBottom: "6px",
+              }}
+            >
+              Bill To
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+          <div
+            style={{
+              border: "1px solid #E5E7EB",
+              backgroundColor: "#F9FAFB",
+              padding: "12px 18px",
+              minWidth: "200px",
+              textAlign: "right",
+            }}
+          >
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: "#6B7280",
+              }}
+            >
+              Amount Due
+            </div>
+            <div
+              style={{
+                fontSize: "22px",
+                fontWeight: 800,
+                color: "#111827",
+                marginTop: "3px",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {formatMoney(dueDisplay, data.currency)}
+            </div>
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="classic"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "22px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 2: EXECUTIVE BAND
+  if (customization.templateId === "executive-band") {
+    return (
+      <div id={id} style={sheetBase}>
+        <div
+          style={{
+            backgroundColor: accent,
+            color: "#FFFFFF",
+            padding: "36px 46px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+          }}
+        >
+          <div>
+            <LogoBlock data={data} customization={customization} />
+            <div
+              style={{
+                fontSize: "30px",
+                fontWeight: 800,
+                letterSpacing: "0.05em",
+                lineHeight: 1.1,
+              }}
+            >
+              {title}
+            </div>
+            <div
+              style={{
+                fontSize: "12.5px",
+                color: "rgba(255,255,255,0.85)",
+                marginTop: "6px",
+              }}
+            >
+              {data.invoiceNumber}
+            </div>
+          </div>
+          <div style={{ maxWidth: "300px" }}>
+            <PartyLines party={data.sender} light align="right" />
+          </div>
+        </div>
+
+        <div
+          style={{
+            padding: "30px 46px 42px 46px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: "28px",
+              marginBottom: "28px",
+              paddingBottom: "22px",
+              borderBottom: "1px solid #E5E7EB",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: accent,
+                  marginBottom: "6px",
+                }}
+              >
+                Billed To
+              </div>
+              <PartyLines party={data.client} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <MetaRows data={data} customization={customization} />
+            </div>
+          </div>
+
+          <ItemsTable
+            data={data}
+            customization={customization}
+            accent={accent}
+            cellPad={cellPad}
+            variant="filled-header"
+          />
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "24px",
+            }}
+          >
+            <TotalsBlock
+              data={data}
+              customization={customization}
+              totals={totals}
+              accent={accent}
+              styleVariant="solid-total"
+            />
+          </div>
+
+          <div style={{ marginTop: "auto" }}>
+            <FooterSections data={data} customization={customization} accent={accent} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 3: SWISS GRID
+  if (customization.templateId === "swiss-grid") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 220px",
+            borderBottom: "2px solid #111827",
+            paddingBottom: "20px",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <LogoBlock data={data} customization={customization} maxHeight={38} />
+            <div
+              style={{
+                fontSize: "42px",
+                fontWeight: 900,
+                letterSpacing: "-0.03em",
+                lineHeight: 0.95,
+                color: "#111827",
+              }}
+            >
+              {title}
+            </div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: accent,
+              }}
+            >
+              Reference
+            </div>
+            <div
+              style={{
+                fontSize: "16px",
+                fontWeight: 700,
+                fontVariantNumeric: "tabular-nums",
+                marginTop: "2px",
+              }}
+            >
+              {data.invoiceNumber}
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "20px",
+            padding: "20px 0",
+            borderBottom: "1px solid #D1D5DB",
+            marginBottom: "26px",
+          }}
+        >
+          <div>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "#6B7280",
+                marginBottom: "6px",
+              }}
+            >
+              01 / From
+            </div>
+            <PartyLines party={data.sender} />
+          </div>
+          <div>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "#6B7280",
+                marginBottom: "6px",
+              }}
+            >
+              02 / To
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+          <div>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "#6B7280",
+                marginBottom: "6px",
+              }}
+            >
+              03 / Details
+            </div>
+            <MetaRows data={data} customization={customization} align="left" />
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="minimal-lines"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "24px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+            styleVariant="minimal"
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 4: SIDEBAR STRIPE
+  if (customization.templateId === "sidebar-stripe") {
+    return (
+      <div
+        id={id}
+        style={{
+          ...sheetBase,
+          flexDirection: "row",
+        }}
+      >
+        <div
+          style={{
+            width: "240px",
+            flexShrink: 0,
+            backgroundColor: accent,
+            color: "#FFFFFF",
+            padding: "40px 26px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+          }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "26px" }}>
+            <div>
+              <LogoBlock data={data} customization={customization} maxHeight={42} />
+              <div
+                style={{
+                  fontSize: "24px",
+                  fontWeight: 800,
+                  letterSpacing: "0.05em",
+                }}
+              >
+                {title}
+              </div>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "rgba(255,255,255,0.8)",
+                  marginTop: "4px",
+                }}
+              >
+                {data.invoiceNumber}
+              </div>
+            </div>
+
+            <div style={{ borderTop: "1px solid rgba(255,255,255,0.22)", paddingTop: "18px" }}>
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.1em",
+                  color: "rgba(255,255,255,0.7)",
+                  marginBottom: "6px",
+                }}
+              >
+                Issued By
+              </div>
+              <PartyLines party={data.sender} light />
+            </div>
+
+            <div style={{ borderTop: "1px solid rgba(255,255,255,0.22)", paddingTop: "18px" }}>
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.1em",
+                  color: "rgba(255,255,255,0.7)",
+                  marginBottom: "8px",
+                }}
+              >
+                Schedule
+              </div>
+              <MetaRows data={data} customization={customization} light align="left" />
+            </div>
+          </div>
+
+          <div
+            style={{
+              borderTop: "1px solid rgba(255,255,255,0.22)",
+              paddingTop: "16px",
+            }}
+          >
+            <div
+              style={{
+                fontSize: "9.5px",
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: "rgba(255,255,255,0.72)",
+              }}
+            >
+              Total Due
+            </div>
+            <div
+              style={{
+                fontSize: "22px",
+                fontWeight: 800,
+                marginTop: "4px",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {formatMoney(dueDisplay, data.currency)}
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            flex: 1,
+            padding: "40px 36px",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div style={{ marginBottom: "28px" }}>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: accent,
+                marginBottom: "6px",
+              }}
+            >
+              Bill To
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+
+          <ItemsTable
+            data={data}
+            customization={customization}
+            accent={accent}
+            cellPad={cellPad}
+            variant="classic"
+          />
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "22px",
+            }}
+          >
+            <TotalsBlock
+              data={data}
+              customization={customization}
+              totals={totals}
+              accent={accent}
+            />
+          </div>
+
+          <div style={{ marginTop: "auto" }}>
+            <FooterSections data={data} customization={customization} accent={accent} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 5: MINIMAL MONOCHROME
+  if (customization.templateId === "minimal-monochrome") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: "50px 52px" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            marginBottom: "40px",
+          }}
+        >
+          <div>
+            <LogoBlock data={data} customization={customization} maxHeight={36} />
+            <div
+              style={{
+                fontSize: "18px",
+                fontWeight: 700,
+                color: "#111827",
+                letterSpacing: "-0.01em",
+              }}
+            >
+              {data.sender.company || data.sender.name || "Your Company"}
+            </div>
+            <div style={{ fontSize: "11px", color: "#6B7280", marginTop: "3px" }}>
+              {[data.sender.email, data.sender.phone, data.sender.website]
+                .filter(Boolean)
+                .join("  ·  ")}
+            </div>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div
+              style={{
+                fontSize: "11px",
+                fontWeight: 700,
+                letterSpacing: "0.14em",
+                textTransform: "uppercase",
+                color: "#6B7280",
+              }}
+            >
+              {title}
+            </div>
+            <div
+              style={{
+                fontSize: "20px",
+                fontWeight: 700,
+                color: "#111827",
+                marginTop: "2px",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {data.invoiceNumber}
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "32px",
+            marginBottom: "34px",
+            paddingTop: "20px",
+            borderTop: "1px solid #E5E7EB",
+          }}
+        >
+          <div>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: "#6B7280",
+                marginBottom: "6px",
+              }}
+            >
+              Prepared For
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "12px" }}>
+            <MetaRows data={data} customization={customization} />
+            <div style={{ fontSize: "11px", color: "#6B7280", textAlign: "right" }}>
+              {[data.sender.address, data.sender.cityStateZip, data.sender.country]
+                .filter(Boolean)
+                .join(", ")}
+            </div>
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="minimal-lines"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "26px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+            styleVariant="minimal"
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 6: CORPORATE SPLIT
+  if (customization.templateId === "corporate-split") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "20px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            <LogoBlock data={data} customization={customization} maxHeight={40} />
+            <div>
+              <div style={{ fontSize: "20px", fontWeight: 800, color: "#111827" }}>
+                {data.sender.company || data.sender.name || "Company Name"}
+              </div>
+              {data.sender.taxId && (
+                <div style={{ fontSize: "11px", color: "#6B7280" }}>
+                  {data.sender.taxId}
+                </div>
+              )}
+            </div>
+          </div>
+          <div
+            style={{
+              backgroundColor: accent,
+              color: "#FFFFFF",
+              padding: "8px 18px",
+              fontSize: "16px",
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+            }}
+          >
+            {title}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(4, 1fr)",
+            backgroundColor: "#F3F4F6",
+            border: "1px solid #D1D5DB",
+            marginBottom: "22px",
+          }}
+        >
+          {[
+            ["Invoice Number", data.invoiceNumber || "—"],
+            ["Issue Date", formatDateDisplay(data.issueDate)],
+            ["Due Date", formatDateDisplay(data.dueDate)],
+            [
+              customization.showPoNumber && data.poNumber ? "PO Number" : "Terms",
+              customization.showPoNumber && data.poNumber
+                ? data.poNumber
+                : data.paymentTerms || "—",
+            ],
+          ].map(([k, v], i) => (
+            <div
+              key={k}
+              style={{
+                padding: "10px 14px",
+                borderLeft: i > 0 ? "1px solid #D1D5DB" : "none",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "9.5px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.07em",
+                  color: "#6B7280",
+                }}
+              >
+                {k}
+              </div>
+              <div
+                style={{
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  color: "#111827",
+                  marginTop: "2px",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {v}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "18px",
+            marginBottom: "24px",
+          }}
+        >
+          <div style={{ border: "1px solid #D1D5DB", padding: "14px 16px" }}>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: accent,
+                marginBottom: "6px",
+              }}
+            >
+              From (Vendor)
+            </div>
+            <PartyLines party={data.sender} />
+          </div>
+          <div style={{ border: "1px solid #D1D5DB", padding: "14px 16px" }}>
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: accent,
+                marginBottom: "6px",
+              }}
+            >
+              Bill To (Client)
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="striped"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "22px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+            styleVariant="boxed"
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 7: EDITORIAL SERIF
+  if (customization.templateId === "editorial-serif") {
+    return (
+      <div
+        id={id}
+        style={{
+          ...sheetBase,
+          padding: "48px 52px",
+          fontFamily:
+            customization.fontFamily === "sans"
+              ? 'Georgia, "Times New Roman", serif'
+              : fontFamily,
+        }}
+      >
+        <div
+          style={{
+            textAlign: "center",
+            paddingBottom: "20px",
+            borderBottom: "3px double #111827",
+            marginBottom: "26px",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <LogoBlock data={data} customization={customization} maxHeight={42} />
+          </div>
+          <div
+            style={{
+              fontSize: "24px",
+              fontWeight: 700,
+              letterSpacing: "0.06em",
+              color: "#111827",
+            }}
+          >
+            {data.sender.company || data.sender.name || "Firm Name"}
+          </div>
+          <div style={{ fontSize: "11px", color: "#4B5563", marginTop: "4px" }}>
+            {[
+              data.sender.address,
+              data.sender.cityStateZip,
+              data.sender.email,
+              data.sender.phone,
+            ]
+              .filter(Boolean)
+              .join("  |  ")}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            marginBottom: "28px",
+          }}
+        >
+          <div>
+            <div
+              style={{
+                fontSize: "10.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.12em",
+                color: accent,
+                marginBottom: "6px",
+              }}
+            >
+              Statement Rendered To
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div
+              style={{
+                fontSize: "22px",
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                color: accent,
+                marginBottom: "10px",
+              }}
+            >
+              {title}
+            </div>
+            <MetaRows data={data} customization={customization} />
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="double-rule"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "22px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 8: TECHNICAL SPEC
+  if (customization.templateId === "technical-spec") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: "36px 40px" }}>
+        <div
+          style={{
+            border: "1px solid #1E293B",
+            display: "grid",
+            gridTemplateColumns: "1.4fr 1fr",
+            marginBottom: "20px",
+          }}
+        >
+          <div style={{ padding: "16px 18px", borderRight: "1px solid #1E293B" }}>
+            <LogoBlock data={data} customization={customization} maxHeight={34} />
+            <div
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.12em",
+                color: accent,
+                marginBottom: "4px",
+              }}
+            >
+              DOCUMENT // {title}
+            </div>
+            <div style={{ fontSize: "20px", fontWeight: 800, color: "#0F172A" }}>
+              {data.invoiceNumber}
+            </div>
+          </div>
+          <div style={{ padding: "14px 16px", backgroundColor: "#F8FAFC" }}>
+            <MetaRows data={data} customization={customization} align="left" />
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            border: "1px solid #CBD5E1",
+            marginBottom: "22px",
+          }}
+        >
+          <div style={{ padding: "14px 16px", borderRight: "1px solid #CBD5E1" }}>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "#475569",
+                marginBottom: "6px",
+              }}
+            >
+              [ORIGIN / SENDER]
+            </div>
+            <PartyLines party={data.sender} />
+          </div>
+          <div style={{ padding: "14px 16px" }}>
+            <div
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 700,
+                textTransform: "uppercase",
+                letterSpacing: "0.1em",
+                color: "#475569",
+                marginBottom: "6px",
+              }}
+            >
+              [RECIPIENT / CLIENT]
+            </div>
+            <PartyLines party={data.client} />
+          </div>
+        </div>
+
+        <ItemsTable
+          data={data}
+          customization={customization}
+          accent={accent}
+          cellPad={cellPad}
+          variant="grid-bordered"
+        />
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "20px",
+          }}
+        >
+          <TotalsBlock
+            data={data}
+            customization={customization}
+            totals={totals}
+            accent={accent}
+            styleVariant="boxed"
+          />
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <FooterSections data={data} customization={customization} accent={accent} />
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 9: TOP ACCENT BAR
+  if (customization.templateId === "top-accent-bar") {
+    return (
+      <div id={id} style={sheetBase}>
+        <div style={{ height: "12px", backgroundColor: accent, width: "100%" }} />
+        <div
+          style={{
+            padding: "40px 48px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              marginBottom: "34px",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: "34px",
+                  fontWeight: 800,
+                  color: "#111827",
+                  letterSpacing: "-0.02em",
+                  lineHeight: 1,
+                }}
+              >
+                {title}
+              </div>
+              <div
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: accent,
+                  marginTop: "8px",
+                }}
+              >
+                {data.invoiceNumber}
+              </div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <LogoBlock data={data} customization={customization} maxHeight={40} />
+              </div>
+              <PartyLines party={data.sender} align="right" />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              marginBottom: "30px",
+              padding: "16px 20px",
+              backgroundColor: "#F9FAFB",
+              borderTop: `2px solid ${accent}`,
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: "#6B7280",
+                  marginBottom: "5px",
+                }}
+              >
+                Invoice To
+              </div>
+              <PartyLines party={data.client} />
+            </div>
+            <MetaRows data={data} customization={customization} />
+          </div>
+
+          <ItemsTable
+            data={data}
+            customization={customization}
+            accent={accent}
+            cellPad={cellPad}
+            variant="minimal-lines"
+          />
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "24px",
+            }}
+          >
+            <TotalsBlock
+              data={data}
+              customization={customization}
+              totals={totals}
+              accent={accent}
+              styleVariant="solid-total"
+            />
+          </div>
+
+          <div style={{ marginTop: "auto" }}>
+            <FooterSections data={data} customization={customization} accent={accent} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 10: DARK HEADER PRESTIGE
+  if (customization.templateId === "dark-header") {
+    return (
+      <div id={id} style={sheetBase}>
+        <div
+          style={{
+            backgroundColor: "#111827",
+            color: "#FFFFFF",
+            padding: "36px 46px",
+            borderBottom: `4px solid ${accent}`,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+          }}
+        >
+          <div>
+            <LogoBlock data={data} customization={customization} maxHeight={40} />
+            <PartyLines party={data.sender} light />
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div
+              style={{
+                fontSize: "30px",
+                fontWeight: 800,
+                letterSpacing: "0.06em",
+                color: "#FFFFFF",
+                marginBottom: "10px",
+              }}
+            >
+              {title}
+            </div>
+            <MetaRows data={data} customization={customization} light />
+          </div>
+        </div>
+
+        <div
+          style={{
+            padding: "32px 46px 42px 46px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: "28px",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.1em",
+                  color: accent,
+                  marginBottom: "6px",
+                }}
+              >
+                Bill To
+              </div>
+              <PartyLines party={data.client} />
+            </div>
+            <div
+              style={{
+                borderLeft: `4px solid ${accent}`,
+                paddingLeft: "16px",
+                textAlign: "right",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: "#6B7280",
+                }}
+              >
+                Total Payable
+              </div>
+              <div
+                style={{
+                  fontSize: "24px",
+                  fontWeight: 800,
+                  color: "#111827",
+                  fontVariantNumeric: "tabular-nums",
+                  marginTop: "2px",
+                }}
+              >
+                {formatMoney(dueDisplay, data.currency)}
+              </div>
+            </div>
+          </div>
+
+          <ItemsTable
+            data={data}
+            customization={customization}
+            accent={accent}
+            cellPad={cellPad}
+            variant="dark-header"
+          />
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "24px",
+            }}
+          >
+            <TotalsBlock
+              data={data}
+              customization={customization}
+              totals={totals}
+              accent={accent}
+            />
+          </div>
+
+          <div style={{ marginTop: "auto" }}>
+            <FooterSections data={data} customization={customization} accent={accent} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 11: BOXED STATEMENT
+  if (customization.templateId === "boxed-statement") {
+    return (
+      <div id={id} style={{ ...sheetBase, padding: "28px" }}>
+        <div
+          style={{
+            border: "2px solid #111827",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            padding: "30px 34px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              borderBottom: "1px solid #111827",
+              paddingBottom: "18px",
+              marginBottom: "20px",
+            }}
+          >
+            <div>
+              <LogoBlock data={data} customization={customization} maxHeight={38} />
+              <div style={{ fontSize: "22px", fontWeight: 800, color: accent }}>
+                {title}
+              </div>
+              <div style={{ fontSize: "12px", color: "#374151", marginTop: "2px" }}>
+                No. {data.invoiceNumber}
+              </div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <MetaRows data={data} customization={customization} />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: "24px",
+              marginBottom: "22px",
+              paddingBottom: "18px",
+              borderBottom: "1px solid #E5E7EB",
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: "#6B7280",
+                  marginBottom: "5px",
+                }}
+              >
+                Remit From
+              </div>
+              <PartyLines party={data.sender} />
+            </div>
+            <div>
+              <div
+                style={{
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: "#6B7280",
+                  marginBottom: "5px",
+                }}
+              >
+                Bill To
+              </div>
+              <PartyLines party={data.client} />
+            </div>
+          </div>
+
+          <ItemsTable
+            data={data}
+            customization={customization}
+            accent={accent}
+            cellPad={cellPad}
+            variant="grid-bordered"
+          />
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "22px",
+            }}
+          >
+            <TotalsBlock
+              data={data}
+              customization={customization}
+              totals={totals}
+              accent={accent}
+              styleVariant="boxed"
+            />
+          </div>
+
+          <div style={{ marginTop: "auto" }}>
+            <FooterSections data={data} customization={customization} accent={accent} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // TEMPLATE 12: MODERN STUDIO
+  return (
+    <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          marginBottom: "34px",
+        }}
+      >
+        <div>
+          <LogoBlock data={data} customization={customization} maxHeight={42} />
+          <PartyLines party={data.sender} />
+        </div>
+
+        <div
+          style={{
+            backgroundColor: hexToRgba(accent, 0.07),
+            borderTop: `4px solid ${accent}`,
+            padding: "16px 22px",
+            minWidth: "240px",
+          }}
+        >
+          <div
+            style={{
+              fontSize: "11px",
+              fontWeight: 700,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+              color: accent,
+            }}
+          >
+            {title}
+          </div>
+          <div
+            style={{
+              fontSize: "21px",
+              fontWeight: 800,
+              color: "#111827",
+              marginTop: "4px",
+              marginBottom: "10px",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {data.invoiceNumber}
+          </div>
+          <MetaRows data={data} customization={customization} align="left" />
+        </div>
+      </div>
+
+      <div
+        style={{
+          borderLeft: `4px solid ${accent}`,
+          paddingLeft: "16px",
+          marginBottom: "28px",
+        }}
+      >
+        <div
+          style={{
+            fontSize: "10px",
+            fontWeight: 700,
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+            color: "#6B7280",
+            marginBottom: "5px",
+          }}
+        >
+          Client Details
+        </div>
+        <PartyLines party={data.client} />
+      </div>
+
+      <ItemsTable
+        data={data}
+        customization={customization}
+        accent={accent}
+        cellPad={cellPad}
+        variant="classic"
+      />
+
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+          marginTop: "24px",
+        }}
+      >
+        <TotalsBlock
+          data={data}
+          customization={customization}
+          totals={totals}
+          accent={accent}
+          styleVariant="tinted"
+        />
+      </div>
+
+      <div style={{ marginTop: "auto" }}>
+        <FooterSections data={data} customization={customization} accent={accent} />
+      </div>
+    </div>
+  );
+};
