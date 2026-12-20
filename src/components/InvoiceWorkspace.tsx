@@ -17,6 +17,9 @@ import {
   Loader2,
   Eye,
   PenLine,
+  CreditCard,
+  User,
+  LogOut,
 } from "lucide-react";
 import {
   createBlankInvoiceData,
@@ -28,18 +31,30 @@ import {
   TemplateMeta,
 } from "@/lib/templates";
 import {
+  HistoryInvoiceItem,
   InvoiceCustomization,
   InvoiceData,
   QuotaStatus,
   TemplateId,
+  UserProfile,
 } from "@/types/invoice";
+import { getPlanDisplayName, isPaidPlan } from "@/lib/plans";
 import { InvoiceEditorForm } from "@/components/InvoiceEditorForm";
 import { InvoiceTemplateRenderer } from "@/components/templates/InvoiceTemplateRenderer";
 import { TemplateGallery } from "@/components/TemplateGallery";
 import { HistoryLockedModal } from "@/components/HistoryLockedModal";
+import { PaidHistoryModal } from "@/components/PaidHistoryModal";
 import { QuotaReachedModal } from "@/components/QuotaReachedModal";
+import {
+  PlansAndAuthModal,
+  PlansModalReason,
+} from "@/components/PlansAndAuthModal";
 import { exportElementToPdf } from "@/lib/pdf-export";
-import { calculateInvoiceTotals, formatMoney, formatTimeRemaining } from "@/lib/calculations";
+import {
+  calculateInvoiceTotals,
+  formatMoney,
+  formatTimeRemaining,
+} from "@/lib/calculations";
 
 type MainTab = "editor" | "templates";
 
@@ -47,8 +62,10 @@ const INITIAL_QUOTA: QuotaStatus = {
   used: 0,
   limit: 7,
   remaining: 7,
+  isUnlimited: false,
   isLimitReached: false,
   resetAt: null,
+  plan: "free",
 };
 
 export const InvoiceWorkspace: React.FC = () => {
@@ -60,11 +77,17 @@ export const InvoiceWorkspace: React.FC = () => {
   const [customization, setCustomization] = useState<InvoiceCustomization>(() =>
     createDefaultCustomization()
   );
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [quota, setQuota] = useState<QuotaStatus>(INITIAL_QUOTA);
   const [quotaLoaded, setQuotaLoaded] = useState(false);
 
-  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [historyLockedOpen, setHistoryLockedOpen] = useState(false);
+  const [paidHistoryOpen, setPaidHistoryOpen] = useState(false);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
+  const [plansModalOpen, setPlansModalOpen] = useState(false);
+  const [plansModalReason, setPlansModalReason] =
+    useState<PlansModalReason>("plans");
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [zoomMode, setZoomMode] = useState<"fit" | "75" | "100">("fit");
   const [fitScale, setFitScale] = useState(0.76);
@@ -76,17 +99,44 @@ export const InvoiceWorkspace: React.FC = () => {
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
 
+  const isPaidSubscriber = Boolean(user && isPaidPlan(user.plan));
+
+  const openPlansModal = (reason: PlansModalReason) => {
+    setPlansModalReason(reason);
+    setPlansModalOpen(true);
+  };
+
+  const refreshQuotaOnly = async () => {
+    try {
+      const res = await fetch("/api/quota", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as QuotaStatus;
+        setQuota(data);
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/quota", { cache: "no-store" });
-        if (res.ok && !cancelled) {
-          const data = (await res.json()) as QuotaStatus;
-          setQuota(data);
+        const [meRes, quotaRes] = await Promise.all([
+          fetch("/api/auth/me", { cache: "no-store" }),
+          fetch("/api/quota", { cache: "no-store" }),
+        ]);
+
+        if (!cancelled && meRes.ok) {
+          const meData = (await meRes.json()) as { user: UserProfile | null };
+          setUser(meData.user ?? null);
+        }
+        if (!cancelled && quotaRes.ok) {
+          const qData = (await quotaRes.json()) as QuotaStatus;
+          setQuota(qData);
         }
       } catch {
-        // Keep current quota state if offline
+        // Keep defaults if offline
       } finally {
         if (!cancelled) {
           setQuotaLoaded(true);
@@ -98,6 +148,7 @@ export const InvoiceWorkspace: React.FC = () => {
         }
       }
     })();
+
     return () => {
       cancelled = true;
     };
@@ -124,6 +175,44 @@ export const InvoiceWorkspace: React.FC = () => {
     const timer = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  const handleAuthChange = (nextUser: UserProfile | null) => {
+    setUser(nextUser);
+    if (!nextUser || !isPaidPlan(nextUser.plan)) {
+      setCustomization((prev) => ({ ...prev, removeWatermark: false }));
+    }
+    void refreshQuotaOnly();
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      handleAuthChange(null);
+      setNotice({ type: "success", text: "You have been signed out." });
+    }
+  };
+
+  const handleOpenHistory = () => {
+    if (isPaidSubscriber) {
+      setPaidHistoryOpen(true);
+    } else {
+      setHistoryLockedOpen(true);
+    }
+  };
+
+  const handleLoadFromHistory = (item: HistoryInvoiceItem) => {
+    setInvoiceData(item.invoiceData);
+    setCustomization({
+      ...createDefaultCustomization(),
+      ...item.customization,
+    });
+    setActiveTab("editor");
+    setNotice({
+      type: "success",
+      text: `Loaded invoice ${item.invoiceNumber} into the editor.`,
+    });
+  };
 
   const currentTemplateIndex = useMemo(
     () => INVOICE_TEMPLATES.findIndex((t) => t.id === customization.templateId),
@@ -176,7 +265,12 @@ export const InvoiceWorkspace: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           invoiceData,
-          customization,
+          customization: {
+            ...customization,
+            removeWatermark: isPaidSubscriber
+              ? customization.removeWatermark
+              : false,
+          },
         }),
       });
 
@@ -196,12 +290,18 @@ export const InvoiceWorkspace: React.FC = () => {
         return;
       }
 
-      if (payload.quota) {
-        setQuota(payload.quota);
+      const nextQuota = payload.quota as QuotaStatus | undefined;
+      if (nextQuota) {
+        setQuota(nextQuota);
       }
 
+      const quotaSummaryText = nextQuota?.isUnlimited
+        ? "Unlimited plan active."
+        : `${nextQuota?.remaining ?? 0} of ${nextQuota?.limit ?? 7} daily generations remaining.`;
+
       if (mode === "pdf") {
-        const exportTarget = exportSheetRef.current?.firstElementChild as HTMLElement | null;
+        const exportTarget =
+          exportSheetRef.current?.firstElementChild as HTMLElement | null;
         if (!exportTarget) {
           throw new Error("Invoice render sheet is not ready.");
         }
@@ -211,16 +311,12 @@ export const InvoiceWorkspace: React.FC = () => {
         );
         setNotice({
           type: "success",
-          text: `Invoice ${invoiceData.invoiceNumber || ""} downloaded. ${
-            payload.quota?.remaining ?? 0
-          } of ${payload.quota?.limit ?? 7} daily generations remaining.`,
+          text: `Invoice ${invoiceData.invoiceNumber || ""} downloaded. ${quotaSummaryText}`,
         });
       } else {
         setNotice({
           type: "success",
-          text: `Invoice recorded (${payload.quota?.remaining ?? 0} of ${
-            payload.quota?.limit ?? 7
-          } left today). Opening print dialog...`,
+          text: `Invoice recorded (${quotaSummaryText}) Opening print dialog...`,
         });
         setTimeout(() => window.print(), 150);
       }
@@ -237,15 +333,18 @@ export const InvoiceWorkspace: React.FC = () => {
     }
   };
 
-  const usagePercent = Math.min(100, Math.round((quota.used / quota.limit) * 100));
+  const usagePercent =
+    quota.isUnlimited || !quota.limit
+      ? 100
+      : Math.min(100, Math.round((quota.used / quota.limit) * 100));
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-[#111827]">
       {/* Top Application Header */}
       <header className="sticky top-0 z-30 border-b border-[#D1D5DB] bg-white no-print">
-        <div className="mx-auto max-w-[1600px] px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="mx-auto max-w-[1600px] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Brand + Main Tabs */}
-          <div className="flex items-center gap-6 min-w-0">
+          <div className="flex items-center gap-4 lg:gap-6 min-w-0">
             <button
               type="button"
               onClick={() => setActiveTab("editor")}
@@ -259,16 +358,16 @@ export const InvoiceWorkspace: React.FC = () => {
                   InvoiceDesk
                 </div>
                 <div className="text-[11px] text-[#6B7280] mt-0.5 leading-none">
-                  12 Built-in Templates
+                  Invoice Generator
                 </div>
               </div>
             </button>
 
-            <nav className="flex items-center h-14">
+            <nav className="flex items-center h-14 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setActiveTab("editor")}
-                className={`h-14 px-3.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === "editor"
                     ? "border-[#1D4ED8] text-[#1D4ED8]"
                     : "border-transparent text-[#4B5563] hover:text-[#111827]"
@@ -281,7 +380,7 @@ export const InvoiceWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveTab("templates")}
-                className={`h-14 px-3.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === "templates"
                     ? "border-[#1D4ED8] text-[#1D4ED8]"
                     : "border-transparent text-[#4B5563] hover:text-[#111827]"
@@ -293,58 +392,109 @@ export const InvoiceWorkspace: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setHistoryModalOpen(true)}
-                className="h-14 px-3.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-[#4B5563] hover:text-[#111827] transition-colors flex items-center gap-1.5 cursor-pointer"
+                onClick={handleOpenHistory}
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-[#4B5563] hover:text-[#111827] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <History className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">History Invoices</span>
-                <span className="md:hidden">History</span>
-                <Lock className="h-3 w-3 text-[#6B7280]" />
+                <span className="hidden xl:inline">History Invoices</span>
+                <span className="xl:hidden">History</span>
+                {!isPaidSubscriber && (
+                  <Lock className="h-3 w-3 text-[#6B7280]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openPlansModal("plans")}
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-[#4B5563] hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                <span>Plans</span>
               </button>
             </nav>
           </div>
 
-          {/* Right Controls: Quota + Generate */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right Controls: Quota + Account + Generate */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => quota.isLimitReached && setQuotaModalOpen(true)}
-              className={`hidden md:flex flex-col justify-center border px-3 py-1 rounded text-left ${
+              onClick={() =>
                 quota.isLimitReached
-                  ? "border-[#FCA5A5] bg-[#FEF2F2] cursor-pointer"
-                  : "border-[#E5E7EB] bg-[#F9FAFB] cursor-default"
+                  ? setQuotaModalOpen(true)
+                  : openPlansModal("plans")
+              }
+              className={`hidden lg:flex flex-col justify-center border px-2.5 py-1 rounded text-left cursor-pointer ${
+                quota.isLimitReached
+                  ? "border-[#FCA5A5] bg-[#FEF2F2]"
+                  : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
               }`}
               title={
-                quota.isLimitReached
+                quota.isUnlimited
+                  ? "Premium plan — unlimited daily invoices"
+                  : quota.isLimitReached
                   ? `Limit reached. Try again in ${formatTimeRemaining(quota.resetAt)}`
-                  : `${quota.remaining} of ${quota.limit} free daily invoices remaining for your IP`
+                  : `${quota.remaining} of ${quota.limit} daily invoices remaining on ${getPlanDisplayName(quota.plan)} plan`
               }
             >
-              <div className="flex items-center justify-between gap-3 text-[11px] font-semibold">
+              <div className="flex items-center justify-between gap-2.5 text-[11px] font-semibold">
                 <span
                   className={
                     quota.isLimitReached ? "text-[#B91C1C]" : "text-[#374151]"
                   }
                 >
-                  {quota.isLimitReached ? "Daily Quota Reached" : "Daily Quota"}
+                  {getPlanDisplayName(quota.plan)}
                 </span>
                 <span
                   className={`tabular-nums ${
                     quota.isLimitReached ? "text-[#B91C1C]" : "text-[#111827]"
                   }`}
                 >
-                  {quotaLoaded ? `${quota.remaining}/${quota.limit} left` : "..."}
+                  {!quotaLoaded
+                    ? "..."
+                    : quota.isUnlimited
+                    ? "Unlimited"
+                    : `${quota.remaining}/${quota.limit} left`}
                 </span>
               </div>
-              <div className="w-32 h-1 bg-[#E5E7EB] mt-1 overflow-hidden">
+              <div className="w-28 h-1 bg-[#E5E7EB] mt-1 overflow-hidden">
                 <div
                   className={`h-full transition-all ${
-                    quota.isLimitReached ? "bg-[#B91C1C]" : "bg-[#1D4ED8]"
+                    quota.isLimitReached
+                      ? "bg-[#B91C1C]"
+                      : quota.isUnlimited
+                      ? "bg-[#166534]"
+                      : "bg-[#1D4ED8]"
                   }`}
                   style={{ width: `${usagePercent}%` }}
                 />
               </div>
             </button>
+
+            {user ? (
+              <div className="hidden md:flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-2.5 py-1.5 rounded">
+                <User className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                <span className="text-xs font-semibold text-[#111827] max-w-[110px] truncate">
+                  {user.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Sign out"
+                  className="ml-1 text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openPlansModal("login")}
+                className="hidden md:inline-flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] rounded transition-colors cursor-pointer"
+              >
+                <User className="h-3.5 w-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -410,20 +560,22 @@ export const InvoiceWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Quota Banner on Mobile or When Limit Reached */}
+      {/* Quota Banner When Limit Reached */}
       {quota.isLimitReached && (
         <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 sm:px-6 py-2.5 text-xs text-[#991B1B] flex flex-wrap items-center justify-between gap-2 no-print">
           <span>
-            <strong>Daily limit reached (7/7):</strong> You have generated 7 invoices in
-            the last 24 hours from this IP address. Please try again in{" "}
-            <strong>{formatTimeRemaining(quota.resetAt)}</strong>.
+            <strong>
+              Daily limit reached ({quota.used}/{quota.limit}):
+            </strong>{" "}
+            Try again in <strong>{formatTimeRemaining(quota.resetAt)}</strong> or
+            upgrade to Basic (15/day), Pro (25/day), or Premium (Unlimited).
           </span>
           <button
             type="button"
-            onClick={() => setQuotaModalOpen(true)}
-            className="border border-[#FCA5A5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#991B1B] rounded cursor-pointer"
+            onClick={() => openPlansModal("quota")}
+            className="border border-[#B91C1C] bg-[#B91C1C] px-2.5 py-1 text-[11px] font-semibold text-white rounded cursor-pointer"
           >
-            Details
+            Upgrade Plan
           </button>
         </div>
       )}
@@ -434,6 +586,7 @@ export const InvoiceWorkspace: React.FC = () => {
           <TemplateGallery
             data={invoiceData}
             customization={customization}
+            canRemoveWatermark={isPaidSubscriber}
             onSelectTemplate={handleSelectFromGallery}
           />
         ) : (
@@ -526,6 +679,8 @@ export const InvoiceWorkspace: React.FC = () => {
                 <InvoiceEditorForm
                   data={invoiceData}
                   customization={customization}
+                  isPaidSubscriber={isPaidSubscriber}
+                  onRequestWatermarkRemoval={() => openPlansModal("watermark")}
                   onChangeData={setInvoiceData}
                   onChangeCustomization={setCustomization}
                 />
@@ -623,6 +778,7 @@ export const InvoiceWorkspace: React.FC = () => {
                     <InvoiceTemplateRenderer
                       data={invoiceData}
                       customization={customization}
+                      canRemoveWatermark={isPaidSubscriber}
                     />
                   </div>
                 </div>
@@ -650,18 +806,33 @@ export const InvoiceWorkspace: React.FC = () => {
           id="invoice-export-sheet"
           data={invoiceData}
           customization={customization}
+          canRemoveWatermark={isPaidSubscriber}
         />
       </div>
 
       {/* Modals */}
       <HistoryLockedModal
-        open={historyModalOpen}
-        onClose={() => setHistoryModalOpen(false)}
+        open={historyLockedOpen}
+        onClose={() => setHistoryLockedOpen(false)}
+        onOpenPlans={() => openPlansModal("history")}
+      />
+      <PaidHistoryModal
+        open={paidHistoryOpen}
+        onClose={() => setPaidHistoryOpen(false)}
+        onLoadInvoice={handleLoadFromHistory}
       />
       <QuotaReachedModal
         open={quotaModalOpen}
         quota={quota}
         onClose={() => setQuotaModalOpen(false)}
+        onOpenPlans={() => openPlansModal("quota")}
+      />
+      <PlansAndAuthModal
+        open={plansModalOpen}
+        initialReason={plansModalReason}
+        user={user}
+        onClose={() => setPlansModalOpen(false)}
+        onAuthChange={handleAuthChange}
       />
     </div>
   );

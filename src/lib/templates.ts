@@ -280,5 +280,6 @@ export function createDefaultCustomization(): InvoiceCustomization {
     showNotes: true,
     showTerms: true,
     showSignature: false,
+    removeWatermark: false,
   };
 }

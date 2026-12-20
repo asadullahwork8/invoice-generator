@@ -6,6 +6,7 @@ import { Lock, X, FileText, ShieldAlert } from "lucide-react";
 interface HistoryLockedModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenPlans: () => void;
 }
 
 const PREVIEW_ROWS = [
@@ -17,6 +18,7 @@ const PREVIEW_ROWS = [
 export const HistoryLockedModal: React.FC<HistoryLockedModalProps> = ({
   open,
   onClose,
+  onOpenPlans,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -75,7 +77,7 @@ export const HistoryLockedModal: React.FC<HistoryLockedModalProps> = ({
               </p>
               <p className="text-xs text-[#374151] mt-1 leading-relaxed">
                 Your generated invoices are not accessible in the history tab on the free tier.
-                Paid plans with saved invoice history, re-downloads, and higher limits will be available soon.
+                Upgrade to Basic (200 PKR), Pro (399 PKR), or Premium (999 PKR) to unlock Invoice History, higher daily quotas, and watermark removal.
               </p>
             </div>
           </div>
@@ -117,17 +119,29 @@ export const HistoryLockedModal: React.FC<HistoryLockedModalProps> = ({
             </div>
           </div>
 
-          <div className="border-t border-[#E5E7EB] pt-4 flex items-center justify-between gap-3">
+          <div className="border-t border-[#E5E7EB] pt-4 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-[#6B7280]">
-              Plans coming soon — free users get 7 invoices / 24h.
+              Plans start at 200 PKR / month.
             </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm font-medium bg-[#1D4ED8] text-white hover:bg-[#1E40AF] rounded transition-colors cursor-pointer"
-            >
-              Back to Editor
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 text-xs font-semibold border border-[#D1D5DB] bg-white text-[#374151] hover:bg-[#F3F4F6] rounded transition-colors cursor-pointer"
+              >
+                Back to Editor
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPlans();
+                }}
+                className="px-4 py-2 text-xs font-semibold bg-[#1D4ED8] text-white hover:bg-[#1E40AF] rounded transition-colors cursor-pointer"
+              >
+                View Plans
+              </button>
+            </div>
           </div>
         </div>
       </div>

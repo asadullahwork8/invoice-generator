@@ -1,3 +1,5 @@
+import type { PlanId } from "@/lib/plans";
+
 export type CurrencyCode =
   | "USD"
   | "EUR"
@@ -109,6 +111,7 @@ export interface InvoiceCustomization {
   showNotes: boolean;
   showTerms: boolean;
   showSignature: boolean;
+  removeWatermark: boolean;
 }
 
 export interface InvoiceTotals {
@@ -124,11 +127,34 @@ export interface InvoiceTotals {
 
 export interface QuotaStatus {
   used: number;
-  limit: number;
-  remaining: number;
+  limit: number | null;
+  remaining: number | null;
+  isUnlimited: boolean;
   isLimitReached: boolean;
   resetAt: string | null;
+  plan: PlanId;
   storageMode?: "mongodb" | "local-dev";
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  plan: PlanId;
+  pendingPlan?: Exclude<PlanId, "free"> | null;
+  createdAt: string;
+}
+
+export interface HistoryInvoiceItem {
+  id: string;
+  invoiceNumber: string;
+  templateId: TemplateId;
+  total: number;
+  currency: CurrencyCode;
+  clientName: string;
+  createdAt: string;
+  invoiceData: InvoiceData;
+  customization: InvoiceCustomization;
 }
 
 export interface StoredInvoiceRecord {

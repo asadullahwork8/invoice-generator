@@ -2,7 +2,9 @@ import { promises as fs } from "fs";
 import path from "path";
 import crypto from "crypto";
 import { getMongoDb, isMongoConfigured } from "@/lib/mongodb";
+import { getDailyLimitForPlan, PlanId } from "@/lib/plans";
 import {
+  HistoryInvoiceItem,
   InvoiceCustomization,
   InvoiceData,
   InvoiceTotals,
@@ -10,11 +12,12 @@ import {
   TemplateId,
 } from "@/types/invoice";
 
-export const DAILY_INVOICE_LIMIT = 7;
 export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 interface StoredDocument {
   _id: string;
+  userId: string | null;
+  planAtGeneration: PlanId;
   invoiceNumber: string;
   templateId: TemplateId;
   invoiceData: InvoiceData;
@@ -55,29 +58,37 @@ async function writeLocalRecords(records: StoredDocument[]): Promise<void> {
 
 function buildQuotaStatus(
   timestampsInWindow: Date[],
+  plan: PlanId,
   storageMode: "mongodb" | "local-dev"
 ): QuotaStatus {
+  const limit = getDailyLimitForPlan(plan);
   const used = timestampsInWindow.length;
-  const remaining = Math.max(0, DAILY_INVOICE_LIMIT - used);
-  const isLimitReached = used >= DAILY_INVOICE_LIMIT;
+  const isUnlimited = limit === null;
+  const remaining = isUnlimited ? null : Math.max(0, limit - used);
+  const isLimitReached = isUnlimited ? false : used >= limit;
 
   let resetAt: string | null = null;
-  if (timestampsInWindow.length > 0) {
+  if (!isUnlimited && timestampsInWindow.length > 0) {
     const oldestMs = Math.min(...timestampsInWindow.map((d) => d.getTime()));
     resetAt = new Date(oldestMs + QUOTA_WINDOW_MS).toISOString();
   }
 
   return {
     used,
-    limit: DAILY_INVOICE_LIMIT,
+    limit,
     remaining,
+    isUnlimited,
     isLimitReached,
     resetAt,
+    plan,
     storageMode,
   };
 }
 
-export async function getQuotaForIp(clientIp: string): Promise<QuotaStatus> {
+export async function getQuotaForIp(
+  clientIp: string,
+  plan: PlanId = "free"
+): Promise<QuotaStatus> {
   const cutoff = new Date(Date.now() - QUOTA_WINDOW_MS);
 
   if (shouldUseMongo()) {
@@ -93,19 +104,20 @@ export async function getQuotaForIp(clientIp: string): Promise<QuotaStatus> {
     const timestamps = docs.map((d) =>
       d.createdAt instanceof Date ? d.createdAt : new Date(d.createdAt)
     );
-    return buildQuotaStatus(timestamps, "mongodb");
+    return buildQuotaStatus(timestamps, plan, "mongodb");
   }
 
   const localRecords = await readLocalRecords();
   const timestamps = localRecords
     .filter(
       (r) =>
-        r.clientIp === clientIp && new Date(r.createdAt).getTime() >= cutoff.getTime()
+        r.clientIp === clientIp &&
+        new Date(r.createdAt).getTime() >= cutoff.getTime()
     )
     .map((r) => new Date(r.createdAt))
     .sort((a, b) => a.getTime() - b.getTime());
 
-  return buildQuotaStatus(timestamps, "local-dev");
+  return buildQuotaStatus(timestamps, plan, "local-dev");
 }
 
 export interface SaveInvoiceInput {
@@ -114,6 +126,8 @@ export interface SaveInvoiceInput {
   totals: InvoiceTotals;
   clientIp: string;
   userAgent: string;
+  userId: string | null;
+  plan: PlanId;
 }
 
 export type SaveInvoiceResult =
@@ -131,7 +145,7 @@ export type SaveInvoiceResult =
 export async function recordInvoiceGeneration(
   input: SaveInvoiceInput
 ): Promise<SaveInvoiceResult> {
-  const currentQuota = await getQuotaForIp(input.clientIp);
+  const currentQuota = await getQuotaForIp(input.clientIp, input.plan);
 
   if (currentQuota.isLimitReached) {
     return {
@@ -142,6 +156,8 @@ export async function recordInvoiceGeneration(
 
   const now = new Date();
   const docBase = {
+    userId: input.userId,
+    planAtGeneration: input.plan,
     invoiceNumber: input.invoiceData.invoiceNumber || "UNNUMBERED",
     templateId: input.customization.templateId,
     invoiceData: input.invoiceData,
@@ -155,7 +171,7 @@ export async function recordInvoiceGeneration(
   if (shouldUseMongo()) {
     const db = await getMongoDb();
     const result = await db.collection("invoices").insertOne(docBase);
-    const updatedQuota = await getQuotaForIp(input.clientIp);
+    const updatedQuota = await getQuotaForIp(input.clientIp, input.plan);
     return {
       allowed: true,
       invoiceId: result.insertedId.toString(),
@@ -172,7 +188,7 @@ export async function recordInvoiceGeneration(
     createdAt: now.toISOString(),
   });
   await writeLocalRecords(localRecords);
-  const updatedQuota = await getQuotaForIp(input.clientIp);
+  const updatedQuota = await getQuotaForIp(input.clientIp, input.plan);
 
   return {
     allowed: true,
@@ -180,6 +196,57 @@ export async function recordInvoiceGeneration(
     createdAt: now.toISOString(),
     quota: updatedQuota,
   };
+}
+
+export async function listUserHistoryInvoices(
+  userId: string,
+  limit = 50
+): Promise<HistoryInvoiceItem[]> {
+  const safeLimit = Math.min(100, Math.max(1, limit));
+
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const docs = await db
+      .collection("invoices")
+      .find({ userId })
+      .sort({ createdAt: -1 })
+      .limit(safeLimit)
+      .toArray();
+
+    return docs.map((d) => ({
+      id: d._id.toString(),
+      invoiceNumber: String(d.invoiceNumber || "UNNUMBERED"),
+      templateId: d.templateId as TemplateId,
+      total: Number(d.totals?.total ?? 0),
+      currency: d.invoiceData?.currency ?? "USD",
+      clientName:
+        d.invoiceData?.client?.company || d.invoiceData?.client?.name || "Unnamed Client",
+      createdAt:
+        d.createdAt instanceof Date
+          ? d.createdAt.toISOString()
+          : String(d.createdAt),
+      invoiceData: d.invoiceData as InvoiceData,
+      customization: d.customization as InvoiceCustomization,
+    }));
+  }
+
+  const localRecords = await readLocalRecords();
+  return localRecords
+    .filter((r) => r.userId === userId)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, safeLimit)
+    .map((d) => ({
+      id: d._id,
+      invoiceNumber: d.invoiceNumber,
+      templateId: d.templateId,
+      total: d.totals?.total ?? 0,
+      currency: d.invoiceData?.currency ?? "USD",
+      clientName:
+        d.invoiceData?.client?.company || d.invoiceData?.client?.name || "Unnamed Client",
+      createdAt: d.createdAt,
+      invoiceData: d.invoiceData,
+      customization: d.customization,
+    }));
 }
 
 export async function listStoredInvoicesForAdmin(limit = 50) {
@@ -196,6 +263,8 @@ export async function listStoredInvoicesForAdmin(limit = 50) {
 
     return docs.map((d) => ({
       id: d._id.toString(),
+      userId: d.userId ?? null,
+      planAtGeneration: d.planAtGeneration ?? "free",
       invoiceNumber: d.invoiceNumber,
       templateId: d.templateId,
       clientIp: d.clientIp,
@@ -216,6 +285,8 @@ export async function listStoredInvoicesForAdmin(limit = 50) {
     .slice(0, safeLimit)
     .map((d) => ({
       id: d._id,
+      userId: d.userId ?? null,
+      planAtGeneration: d.planAtGeneration ?? "free",
       invoiceNumber: d.invoiceNumber,
       templateId: d.templateId,
       clientIp: d.clientIp,

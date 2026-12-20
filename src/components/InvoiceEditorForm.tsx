@@ -12,6 +12,8 @@ import {
   ListOrdered,
   FileText,
   Sliders,
+  Lock,
+  Check,
 } from "lucide-react";
 import {
   CURRENCIES,
@@ -31,6 +33,8 @@ type EditorSection = "details" | "items" | "notes" | "customize";
 interface InvoiceEditorFormProps {
   data: InvoiceData;
   customization: InvoiceCustomization;
+  isPaidSubscriber: boolean;
+  onRequestWatermarkRemoval: () => void;
   onChangeData: React.Dispatch<React.SetStateAction<InvoiceData>>;
   onChangeCustomization: React.Dispatch<React.SetStateAction<InvoiceCustomization>>;
 }
@@ -42,6 +46,8 @@ const labelCls = "block text-xs font-medium text-[#374151] mb-1";
 export const InvoiceEditorForm: React.FC<InvoiceEditorFormProps> = ({
   data,
   customization,
+  isPaidSubscriber,
+  onRequestWatermarkRemoval,
   onChangeData,
   onChangeCustomization,
 }) => {
@@ -1182,6 +1188,65 @@ export const InvoiceEditorForm: React.FC<InvoiceEditorFormProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Watermark & Branding Control */}
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#111827] pb-2 border-b border-[#E5E7EB] mb-3">
+                Invoice Watermark
+              </h2>
+              <div className="border border-[#D1D5DB] bg-[#F9FAFB] p-3.5 rounded flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#111827]">
+                      Remove InvoiceDesk Watermark
+                    </span>
+                    {!isPaidSubscriber ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
+                        <Lock className="h-2.5 w-2.5" />
+                        Paid Plan
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] px-1.5 py-0.5 rounded">
+                        <Check className="h-2.5 w-2.5" />
+                        Unlocked
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#6B7280] mt-1 leading-snug">
+                    {isPaidSubscriber
+                      ? "Hide the background InvoiceDesk watermark and footer line from your invoices."
+                      : "Subscribe to Basic (200 PKR), Pro (399 PKR), or Premium (999 PKR) to remove the watermark."}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isPaidSubscriber) {
+                      onRequestWatermarkRemoval();
+                      return;
+                    }
+                    onChangeCustomization((p) => ({
+                      ...p,
+                      removeWatermark: !p.removeWatermark,
+                    }));
+                  }}
+                  className={`shrink-0 px-3 py-1.5 text-xs font-semibold rounded border transition-colors cursor-pointer ${
+                    isPaidSubscriber && customization.removeWatermark
+                      ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                      : isPaidSubscriber
+                      ? "bg-white text-[#111827] border-[#D1D5DB] hover:bg-[#F3F4F6]"
+                      : "bg-[#111827] text-white border-[#111827] hover:bg-[#1D4ED8] hover:border-[#1D4ED8]"
+                  }`}
+                >
+                  {isPaidSubscriber
+                    ? customization.removeWatermark
+                      ? "Removed"
+                      : "Remove"
+                    : "Upgrade"}
+                </button>
               </div>
             </div>
 

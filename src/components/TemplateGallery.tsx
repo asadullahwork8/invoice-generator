@@ -9,12 +9,14 @@ import { InvoiceTemplateRenderer } from "@/components/templates/InvoiceTemplateR
 interface TemplateGalleryProps {
   data: InvoiceData;
   customization: InvoiceCustomization;
+  canRemoveWatermark: boolean;
   onSelectTemplate: (template: TemplateMeta, applyRecommendedStyle: boolean) => void;
 }
 
 export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   data,
   customization,
+  canRemoveWatermark,
   onSelectTemplate,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -113,6 +115,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                   <InvoiceTemplateRenderer
                     data={data}
                     customization={previewCustomization}
+                    canRemoveWatermark={canRemoveWatermark}
                   />
                 </div>
                 {isSelected && (

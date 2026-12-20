@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/ip";
 import { getQuotaForIp } from "@/lib/invoice-store";
+import { getCurrentUserFromCookies } from "@/lib/auth-store";
 
 export async function GET(request: NextRequest) {
   const clientIp = getClientIp(request);
 
   try {
-    const quota = await getQuotaForIp(clientIp);
+    const user = await getCurrentUserFromCookies();
+    const plan = user?.plan ?? "free";
+    const quota = await getQuotaForIp(clientIp, plan);
 
     return NextResponse.json(quota, {
       status: 200,

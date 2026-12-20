@@ -6,6 +6,7 @@ import {
   formatDateDisplay,
   formatMoney,
 } from "@/lib/calculations";
+import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/plans";
 import {
   InvoiceCustomization,
   InvoiceData,
@@ -17,6 +18,156 @@ interface RendererProps {
   data: InvoiceData;
   customization: InvoiceCustomization;
   id?: string;
+  canRemoveWatermark?: boolean;
+}
+
+function InvoiceWatermark({ accent }: { accent: string }) {
+  return (
+    <>
+      {/* Subtle diagonal centerpiece emblem behind invoice content */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          pointerEvents: "none",
+          userSelect: "none",
+          overflow: "hidden",
+          zIndex: 1,
+        }}
+      >
+        <div
+          style={{
+            transform: "rotate(-28deg)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: 0.065,
+            color: "#111827",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              marginBottom: "10px",
+            }}
+          >
+            <svg
+              width="38"
+              height="38"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="square"
+              strokeLinejoin="miter"
+            >
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="8" y1="13" x2="16" y2="13" />
+              <line x1="8" y1="17" x2="13" y2="17" />
+              <line x1="8" y1="9" x2="10" y2="9" />
+            </svg>
+            <span
+              style={{
+                fontSize: "34px",
+                fontWeight: 800,
+                letterSpacing: "0.22em",
+                textTransform: "uppercase",
+                lineHeight: 1,
+              }}
+            >
+              {BRAND_NAME}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              width: "340px",
+              marginBottom: "8px",
+            }}
+          >
+            <div style={{ flex: 1, height: "1.5px", backgroundColor: "#111827" }} />
+            <div
+              style={{
+                width: "7px",
+                height: "7px",
+                backgroundColor: accent,
+                transform: "rotate(45deg)",
+              }}
+            />
+            <div style={{ flex: 1, height: "1.5px", backgroundColor: "#111827" }} />
+          </div>
+
+          <div
+            style={{
+              fontSize: "11px",
+              fontWeight: 700,
+              letterSpacing: "0.28em",
+              textTransform: "uppercase",
+            }}
+          >
+            GENERATED WITH {BRAND_NAME.toUpperCase()} · {BRAND_TAGLINE}
+          </div>
+        </div>
+      </div>
+
+      {/* Subtle architectural bottom attribution strip */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: "44px",
+          right: "44px",
+          bottom: "12px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingTop: "6px",
+          borderTop: "1px solid rgba(17, 24, 39, 0.08)",
+          color: "#9CA3AF",
+          fontSize: "9.5px",
+          letterSpacing: "0.04em",
+          pointerEvents: "none",
+          userSelect: "none",
+          zIndex: 3,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="square"
+            strokeLinejoin="miter"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="8" y1="13" x2="16" y2="13" />
+            <line x1="8" y1="17" x2="13" y2="17" />
+          </svg>
+          <span>
+            Generated with <strong style={{ color: "#6B7280", fontWeight: 600 }}>{BRAND_NAME}</strong> — Invoice Generator
+          </span>
+        </div>
+        <span style={{ textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "8.5px" }}>
+          {BRAND_NAME}
+        </span>
+      </div>
+    </>
+  );
 }
 
 function getFontStack(font: InvoiceCustomization["fontFamily"]): string {
@@ -700,7 +851,9 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   data,
   customization,
   id,
+  canRemoveWatermark = false,
 }) => {
+  const showWatermark = !(canRemoveWatermark && customization.removeWatermark);
   const totals = calculateInvoiceTotals(data, customization);
   const accent = customization.accentColor || "#1D4ED8";
   const fontFamily = getFontStack(customization.fontFamily);
@@ -712,19 +865,20 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
       : "10px 10px";
   const pagePad =
     customization.density === "compact"
-      ? "34px 38px"
+      ? "34px 38px 46px 38px"
       : customization.density === "spacious"
-      ? "52px 52px"
-      : "44px 46px";
+      ? "52px 52px 58px 52px"
+      : "44px 46px 52px 46px";
 
   const sheetBase: React.CSSProperties = {
     width: "794px",
     minHeight: "1123px",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "transparent",
     color: "#111827",
     fontFamily,
     boxSizing: "border-box",
     position: "relative",
+    zIndex: 2,
     display: "flex",
     flexDirection: "column",
   };
@@ -734,10 +888,12 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
     ? totals.balanceDue
     : totals.total;
 
+  const renderBody = () => {
+
   // TEMPLATE 1: CLASSIC LEDGER
   if (customization.templateId === "classic-ledger") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+      <div style={{ ...sheetBase, padding: pagePad }}>
         <div
           style={{
             display: "flex",
@@ -858,7 +1014,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 2: EXECUTIVE BAND
   if (customization.templateId === "executive-band") {
     return (
-      <div id={id} style={sheetBase}>
+      <div style={sheetBase}>
         <div
           style={{
             backgroundColor: accent,
@@ -969,7 +1125,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 3: SWISS GRID
   if (customization.templateId === "swiss-grid") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+      <div style={{ ...sheetBase, padding: pagePad }}>
         <div
           style={{
             display: "grid",
@@ -1110,7 +1266,6 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   if (customization.templateId === "sidebar-stripe") {
     return (
       <div
-        id={id}
         style={{
           ...sheetBase,
           flexDirection: "row",
@@ -1271,7 +1426,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 5: MINIMAL MONOCHROME
   if (customization.templateId === "minimal-monochrome") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: "50px 52px" }}>
+      <div style={{ ...sheetBase, padding: "50px 52px" }}>
         <div
           style={{
             display: "flex",
@@ -1393,7 +1548,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 6: CORPORATE SPLIT
   if (customization.templateId === "corporate-split") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: pagePad }}>
+      <div style={{ ...sheetBase, padding: pagePad }}>
         <div
           style={{
             display: "flex",
@@ -1557,7 +1712,6 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   if (customization.templateId === "editorial-serif") {
     return (
       <div
-        id={id}
         style={{
           ...sheetBase,
           padding: "48px 52px",
@@ -1672,7 +1826,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 8: TECHNICAL SPEC
   if (customization.templateId === "technical-spec") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: "36px 40px" }}>
+      <div style={{ ...sheetBase, padding: "36px 40px" }}>
         <div
           style={{
             border: "1px solid #1E293B",
@@ -1778,7 +1932,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 9: TOP ACCENT BAR
   if (customization.templateId === "top-accent-bar") {
     return (
-      <div id={id} style={sheetBase}>
+      <div style={sheetBase}>
         <div style={{ height: "12px", backgroundColor: accent, width: "100%" }} />
         <div
           style={{
@@ -1891,7 +2045,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 10: DARK HEADER PRESTIGE
   if (customization.templateId === "dark-header") {
     return (
-      <div id={id} style={sheetBase}>
+      <div style={sheetBase}>
         <div
           style={{
             backgroundColor: "#111827",
@@ -2020,7 +2174,7 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   // TEMPLATE 11: BOXED STATEMENT
   if (customization.templateId === "boxed-statement") {
     return (
-      <div id={id} style={{ ...sheetBase, padding: "28px" }}>
+      <div style={{ ...sheetBase, padding: "28px" }}>
         <div
           style={{
             border: "2px solid #111827",
@@ -2228,6 +2382,23 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
       <div style={{ marginTop: "auto" }}>
         <FooterSections data={data} customization={customization} accent={accent} />
       </div>
+    </div>
+    );
+  };
+
+  return (
+    <div
+      id={id}
+      style={{
+        width: "794px",
+        minHeight: "1123px",
+        backgroundColor: "#FFFFFF",
+        position: "relative",
+        overflow: "hidden",
+      }}
+    >
+      {showWatermark && <InvoiceWatermark accent={accent} />}
+      {renderBody()}
     </div>
   );
 };

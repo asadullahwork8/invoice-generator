@@ -4,17 +4,20 @@ import React, { useEffect } from "react";
 import { Clock, X, AlertTriangle } from "lucide-react";
 import { QuotaStatus } from "@/types/invoice";
 import { formatTimeRemaining } from "@/lib/calculations";
+import { getPlanDisplayName } from "@/lib/plans";
 
 interface QuotaReachedModalProps {
   open: boolean;
   quota: QuotaStatus;
   onClose: () => void;
+  onOpenPlans: () => void;
 }
 
 export const QuotaReachedModal: React.FC<QuotaReachedModalProps> = ({
   open,
   quota,
   onClose,
+  onOpenPlans,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -54,7 +57,7 @@ export const QuotaReachedModal: React.FC<QuotaReachedModalProps> = ({
                 Daily Quota Reached
               </h2>
               <p className="text-xs text-[#991B1B]">
-                {quota.used} of {quota.limit} free invoices used
+                {quota.used} of {quota.limit ?? 7} {getPlanDisplayName(quota.plan)} plan invoices used
               </p>
             </div>
           </div>
@@ -70,9 +73,13 @@ export const QuotaReachedModal: React.FC<QuotaReachedModalProps> = ({
 
         <div className="p-6">
           <p className="text-sm text-[#111827] leading-relaxed">
-            You have reached the free daily limit of{" "}
-            <span className="font-semibold">{quota.limit} invoices per 24 hours</span>{" "}
-            from your current IP address.
+            You have reached your daily limit of{" "}
+            <span className="font-semibold">
+              {quota.limit ?? 7} invoices per 24 hours
+            </span>{" "}
+            from your current IP address on the{" "}
+            <span className="font-semibold">{getPlanDisplayName(quota.plan)}</span>{" "}
+            plan.
           </p>
 
           <div className="mt-4 border border-[#E5E7EB] bg-[#F9FAFB] p-4 rounded flex items-center gap-3">
@@ -88,13 +95,23 @@ export const QuotaReachedModal: React.FC<QuotaReachedModalProps> = ({
             </div>
           </div>
 
-          <div className="mt-5 flex justify-end">
+          <div className="mt-5 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium bg-[#111827] text-white hover:bg-[#1F2937] rounded transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold border border-[#D1D5DB] bg-white text-[#374151] hover:bg-[#F3F4F6] rounded transition-colors cursor-pointer"
             >
-              Understood
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPlans();
+              }}
+              className="px-4 py-2 text-xs font-semibold bg-[#1D4ED8] text-white hover:bg-[#1E40AF] rounded transition-colors cursor-pointer"
+            >
+              Upgrade Plan
             </button>
           </div>
         </div>
