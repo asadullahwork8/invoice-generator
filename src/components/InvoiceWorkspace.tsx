@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   FileSpreadsheet,
+  FileText,
   History,
   LayoutGrid,
   Lock,
@@ -15,13 +16,15 @@ import {
   CheckSquare,
   AlertCircle,
   Loader2,
-  Eye,
   PenLine,
   CreditCard,
   User,
   LogOut,
+  Check,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
+  ACCENT_PRESETS,
   createBlankInvoiceData,
   createDefaultCustomization,
   createDefaultInvoiceData,
@@ -31,6 +34,10 @@ import {
   TemplateMeta,
 } from "@/lib/templates";
 import {
+  CURRENCIES,
+  CurrencyCode,
+  DensityChoice,
+  FontChoice,
   HistoryInvoiceItem,
   InvoiceCustomization,
   InvoiceData,
@@ -40,9 +47,11 @@ import {
 } from "@/types/invoice";
 import { getPlanDisplayName, isPaidPlan } from "@/lib/plans";
 import { SystemSettings } from "@/types/admin";
-import { InvoiceEditorForm } from "@/components/InvoiceEditorForm";
 import { InvoiceTemplateRenderer } from "@/components/templates/InvoiceTemplateRenderer";
-import { TemplateGallery } from "@/components/TemplateGallery";
+import {
+  DownloadFormat,
+  TemplateGallery,
+} from "@/components/TemplateGallery";
 import { HistoryLockedModal } from "@/components/HistoryLockedModal";
 import { PaidHistoryModal } from "@/components/PaidHistoryModal";
 import { QuotaReachedModal } from "@/components/QuotaReachedModal";
@@ -51,6 +60,10 @@ import {
   PlansModalReason,
 } from "@/components/PlansAndAuthModal";
 import { exportElementToPdf } from "@/lib/pdf-export";
+import {
+  exportInvoiceToExcel,
+  exportInvoiceToWord,
+} from "@/lib/document-export";
 import {
   calculateInvoiceTotals,
   formatMoney,
@@ -122,9 +135,11 @@ const INITIAL_QUOTA: QuotaStatus = {
   plan: "free",
 };
 
+const selectCls =
+  "w-full border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 rounded focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15";
+
 export const InvoiceWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTab>("editor");
-  const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
   const [invoiceData, setInvoiceData] = useState<InvoiceData>(() =>
     createDefaultInvoiceData()
   );
@@ -145,15 +160,17 @@ export const InvoiceWorkspace: React.FC = () => {
   const [plansModalReason, setPlansModalReason] =
     useState<PlansModalReason>("plans");
 
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [activeExport, setActiveExport] = useState<string | null>(null);
+  const [exportOverride, setExportOverride] =
+    useState<InvoiceCustomization | null>(null);
   const [zoomMode, setZoomMode] = useState<"fit" | "75" | "100">("fit");
-  const [fitScale, setFitScale] = useState(0.76);
+  const [fitScale, setFitScale] = useState(0.92);
   const [notice, setNotice] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
-  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
 
   const isPaidSubscriber = Boolean(user && isPaidPlan(user.plan));
@@ -199,11 +216,15 @@ export const InvoiceWorkspace: React.FC = () => {
             ...prev,
             ...sData,
             paymentAccounts:
-              Array.isArray(sData.paymentAccounts) && sData.paymentAccounts.length > 0
+              Array.isArray(sData.paymentAccounts) &&
+              sData.paymentAccounts.length > 0
                 ? sData.paymentAccounts
                 : prev.paymentAccounts,
           }));
-          if (Array.isArray(sData.disabledTemplates) && sData.disabledTemplates.length > 0) {
+          if (
+            Array.isArray(sData.disabledTemplates) &&
+            sData.disabledTemplates.length > 0
+          ) {
             const firstEnabled = INVOICE_TEMPLATES.find(
               (t) => !sData.disabledTemplates.includes(t.id)
             );
@@ -236,11 +257,11 @@ export const InvoiceWorkspace: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const container = previewContainerRef.current;
+    const container = canvasStageRef.current;
     if (!container) return;
 
     const updateScale = () => {
-      const availableWidth = Math.max(280, container.clientWidth - 48);
+      const availableWidth = Math.max(300, container.clientWidth - 40);
       const nextScale = Math.min(1, availableWidth / 794);
       setFitScale(Number(nextScale.toFixed(3)));
     };
@@ -249,7 +270,7 @@ export const InvoiceWorkspace: React.FC = () => {
     const observer = new ResizeObserver(updateScale);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [activeTab, mobilePane]);
+  }, [activeTab]);
 
   useEffect(() => {
     if (!notice) return;
@@ -291,7 +312,7 @@ export const InvoiceWorkspace: React.FC = () => {
     setActiveTab("editor");
     setNotice({
       type: "success",
-      text: `Loaded invoice ${item.invoiceNumber} into the editor.`,
+      text: `Loaded invoice ${item.invoiceNumber} into the live sheet.`,
     });
   };
 
@@ -340,14 +361,34 @@ export const InvoiceWorkspace: React.FC = () => {
     setActiveTab("editor");
   };
 
-  const handleGenerateAction = async (mode: "pdf" | "print") => {
+  const runExportPipeline = async (
+    mode: "pdf" | "word" | "excel" | "print",
+    customOverride?: InvoiceCustomization,
+    busyKey?: string
+  ) => {
     if (quota.isLimitReached) {
       setQuotaModalOpen(true);
       return;
     }
 
-    setIsGenerating(true);
+    const effectiveCustom: InvoiceCustomization = {
+      ...(customOverride ?? customization),
+      removeWatermark: isPaidSubscriber
+        ? Boolean((customOverride ?? customization).removeWatermark)
+        : false,
+    };
+
+    const includeWatermark = !(
+      isPaidSubscriber && effectiveCustom.removeWatermark
+    );
+
+    setActiveExport(busyKey || mode);
     setNotice(null);
+
+    if (customOverride) {
+      setExportOverride(effectiveCustom);
+      await new Promise((r) => setTimeout(r, 90));
+    }
 
     try {
       const res = await fetch("/api/invoices/generate", {
@@ -355,12 +396,7 @@ export const InvoiceWorkspace: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           invoiceData,
-          customization: {
-            ...customization,
-            removeWatermark: isPaidSubscriber
-              ? customization.removeWatermark
-              : false,
-          },
+          customization: effectiveCustom,
         }),
       });
 
@@ -393,7 +429,7 @@ export const InvoiceWorkspace: React.FC = () => {
         const exportTarget =
           exportSheetRef.current?.firstElementChild as HTMLElement | null;
         if (!exportTarget) {
-          throw new Error("Invoice render sheet is not ready.");
+          throw new Error("Invoice export sheet is not ready.");
         }
         await exportElementToPdf(
           exportTarget,
@@ -401,7 +437,27 @@ export const InvoiceWorkspace: React.FC = () => {
         );
         setNotice({
           type: "success",
-          text: `Invoice ${invoiceData.invoiceNumber || ""} downloaded. ${quotaSummaryText}`,
+          text: `PDF downloaded (${invoiceData.invoiceNumber || "invoice"}). ${quotaSummaryText}`,
+        });
+      } else if (mode === "word") {
+        await exportInvoiceToWord(
+          invoiceData,
+          effectiveCustom,
+          includeWatermark
+        );
+        setNotice({
+          type: "success",
+          text: `Word (.docx) downloaded. ${quotaSummaryText}`,
+        });
+      } else if (mode === "excel") {
+        await exportInvoiceToExcel(
+          invoiceData,
+          effectiveCustom,
+          includeWatermark
+        );
+        setNotice({
+          type: "success",
+          text: `Excel (.xlsx) downloaded. ${quotaSummaryText}`,
         });
       } else {
         setNotice({
@@ -416,11 +472,30 @@ export const InvoiceWorkspace: React.FC = () => {
         text:
           err instanceof Error
             ? err.message
-            : "An unexpected error occurred while generating the invoice.",
+            : "An unexpected error occurred while exporting the invoice.",
       });
     } finally {
-      setIsGenerating(false);
+      setActiveExport(null);
+      setExportOverride(null);
     }
+  };
+
+  const handleDownloadFromGallery = (
+    tpl: TemplateMeta,
+    format: DownloadFormat,
+    applyRecommendedStyle: boolean
+  ) => {
+    const override: InvoiceCustomization = {
+      ...customization,
+      templateId: tpl.id,
+      accentColor: applyRecommendedStyle
+        ? tpl.recommendedAccent
+        : customization.accentColor,
+      fontFamily: applyRecommendedStyle
+        ? tpl.recommendedFont
+        : customization.fontFamily,
+    };
+    void runExportPipeline(format, override, `${tpl.id}:${format}`);
   };
 
   const usagePercent =
@@ -428,10 +503,12 @@ export const InvoiceWorkspace: React.FC = () => {
       ? 100
       : Math.min(100, Math.round((quota.used / quota.limit) * 100));
 
+  const isBusy = activeExport !== null;
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-[#111827]">
+    <div className="min-h-screen flex flex-col bg-[#F1F5F9] text-slate-900">
       {/* Top Application Header */}
-      <header className="sticky top-0 z-30 border-b border-[#D1D5DB] bg-white no-print">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white no-print">
         <div className="mx-auto max-w-[1600px] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Brand + Main Tabs */}
           <div className="flex items-center gap-4 lg:gap-6 min-w-0">
@@ -444,11 +521,11 @@ export const InvoiceWorkspace: React.FC = () => {
                 <FileSpreadsheet className="h-4 w-4" />
               </div>
               <div className="text-left hidden sm:block">
-                <div className="text-sm font-bold tracking-tight text-[#111827] leading-none">
+                <div className="text-sm font-bold tracking-tight text-slate-900 leading-none">
                   InvoiceDesk
                 </div>
-                <div className="text-[11px] text-[#6B7280] mt-0.5 leading-none">
-                  Invoice Generator
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-none">
+                  Direct Invoice Studio
                 </div>
               </div>
             </button>
@@ -460,11 +537,11 @@ export const InvoiceWorkspace: React.FC = () => {
                 className={`h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === "editor"
                     ? "border-[#1D4ED8] text-[#1D4ED8]"
-                    : "border-transparent text-[#4B5563] hover:text-[#111827]"
+                    : "border-transparent text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <PenLine className="h-3.5 w-3.5" />
-                <span>Editor</span>
+                <span>Invoice Sheet</span>
               </button>
 
               <button
@@ -473,7 +550,7 @@ export const InvoiceWorkspace: React.FC = () => {
                 className={`h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === "templates"
                     ? "border-[#1D4ED8] text-[#1D4ED8]"
-                    : "border-transparent text-[#4B5563] hover:text-[#111827]"
+                    : "border-transparent text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
@@ -483,20 +560,20 @@ export const InvoiceWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={handleOpenHistory}
-                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-[#4B5563] hover:text-[#111827] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <History className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">History Invoices</span>
                 <span className="xl:hidden">History</span>
                 {!isPaidSubscriber && (
-                  <Lock className="h-3 w-3 text-[#6B7280]" />
+                  <Lock className="h-3 w-3 text-slate-400" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={() => openPlansModal("plans")}
-                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-[#4B5563] hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <CreditCard className="h-3.5 w-3.5" />
                 <span>Plans</span>
@@ -504,7 +581,7 @@ export const InvoiceWorkspace: React.FC = () => {
             </nav>
           </div>
 
-          {/* Right Controls: Quota + Account + Generate */}
+          {/* Right Controls: Quota + Account + Primary Download */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -515,8 +592,8 @@ export const InvoiceWorkspace: React.FC = () => {
               }
               className={`hidden lg:flex flex-col justify-center border px-2.5 py-1 rounded text-left cursor-pointer ${
                 quota.isLimitReached
-                  ? "border-[#FCA5A5] bg-[#FEF2F2]"
-                  : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
+                  ? "border-red-300 bg-red-50"
+                  : "border-slate-200 bg-slate-50 hover:border-slate-300"
               }`}
               title={
                 quota.isUnlimited
@@ -529,14 +606,14 @@ export const InvoiceWorkspace: React.FC = () => {
               <div className="flex items-center justify-between gap-2.5 text-[11px] font-semibold">
                 <span
                   className={
-                    quota.isLimitReached ? "text-[#B91C1C]" : "text-[#374151]"
+                    quota.isLimitReached ? "text-red-700" : "text-slate-600"
                   }
                 >
                   {getPlanDisplayName(quota.plan)}
                 </span>
                 <span
                   className={`tabular-nums ${
-                    quota.isLimitReached ? "text-[#B91C1C]" : "text-[#111827]"
+                    quota.isLimitReached ? "text-red-700" : "text-slate-900"
                   }`}
                 >
                   {!quotaLoaded
@@ -546,13 +623,13 @@ export const InvoiceWorkspace: React.FC = () => {
                     : `${quota.remaining}/${quota.limit} left`}
                 </span>
               </div>
-              <div className="w-28 h-1 bg-[#E5E7EB] mt-1 overflow-hidden">
+              <div className="w-28 h-1 bg-slate-200 mt-1 overflow-hidden">
                 <div
                   className={`h-full transition-all ${
                     quota.isLimitReached
-                      ? "bg-[#B91C1C]"
+                      ? "bg-red-700"
                       : quota.isUnlimited
-                      ? "bg-[#166534]"
+                      ? "bg-emerald-700"
                       : "bg-[#1D4ED8]"
                   }`}
                   style={{ width: `${usagePercent}%` }}
@@ -561,16 +638,16 @@ export const InvoiceWorkspace: React.FC = () => {
             </button>
 
             {user ? (
-              <div className="hidden md:flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-2.5 py-1.5 rounded">
+              <div className="hidden md:flex items-center gap-1.5 border border-slate-300 bg-white px-2.5 py-1.5 rounded">
                 <User className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                <span className="text-xs font-semibold text-[#111827] max-w-[110px] truncate">
+                <span className="text-xs font-semibold text-slate-900 max-w-[110px] truncate">
                   {user.name}
                 </span>
                 <button
                   type="button"
                   onClick={handleLogout}
                   title="Sign out"
-                  className="ml-1 text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
+                  className="ml-1 text-slate-500 hover:text-red-700 cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -579,7 +656,7 @@ export const InvoiceWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openPlansModal("login")}
-                className="hidden md:inline-flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] rounded transition-colors cursor-pointer"
+                className="hidden md:inline-flex items-center gap-1.5 border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded transition-colors cursor-pointer"
               >
                 <User className="h-3.5 w-3.5" />
                 <span>Sign In</span>
@@ -588,35 +665,25 @@ export const InvoiceWorkspace: React.FC = () => {
 
             <button
               type="button"
-              disabled={isGenerating}
-              onClick={() => handleGenerateAction("print")}
-              className="hidden sm:inline-flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 rounded transition-colors cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span>Print</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isGenerating}
-              onClick={() => handleGenerateAction("pdf")}
+              disabled={isBusy}
+              onClick={() => void runExportPipeline("pdf")}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded transition-colors cursor-pointer disabled:opacity-60 ${
                 quota.isLimitReached
-                  ? "bg-[#374151] text-white hover:bg-[#1F2937]"
+                  ? "bg-slate-700 text-white hover:bg-slate-800"
                   : "bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"
               }`}
             >
-              {isGenerating ? (
+              {activeExport === "pdf" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
               <span>
-                {isGenerating
-                  ? "Generating..."
+                {activeExport === "pdf"
+                  ? "Exporting..."
                   : quota.isLimitReached
                   ? "Quota Reached"
-                  : "Generate PDF"}
+                  : "Download PDF"}
               </span>
             </button>
           </div>
@@ -628,15 +695,15 @@ export const InvoiceWorkspace: React.FC = () => {
         <div
           className={`border-b px-4 sm:px-6 py-2.5 text-xs font-medium flex items-center justify-between no-print ${
             notice.type === "success"
-              ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1E3A8A]"
-              : "bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]"
+              ? "bg-blue-50 border-blue-200 text-blue-900"
+              : "bg-red-50 border-red-200 text-red-900"
           }`}
         >
           <div className="flex items-center gap-2">
             {notice.type === "success" ? (
               <CheckSquare className="h-4 w-4 text-[#1D4ED8] shrink-0" />
             ) : (
-              <AlertCircle className="h-4 w-4 text-[#B91C1C] shrink-0" />
+              <AlertCircle className="h-4 w-4 text-red-700 shrink-0" />
             )}
             <span>{notice.text}</span>
           </div>
@@ -652,7 +719,7 @@ export const InvoiceWorkspace: React.FC = () => {
 
       {/* Blocked Account / IP Notice */}
       {quota.isBlocked && (
-        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 sm:px-6 py-2.5 text-xs text-[#991B1B] no-print">
+        <div className="bg-red-50 border-b border-red-200 px-4 sm:px-6 py-2.5 text-xs text-red-900 no-print">
           <strong>Access Restricted:</strong> Your account or IP address has been
           blocked from generating invoices.
           {quota.blockedReason ? ` Reason: ${quota.blockedReason}` : ""}
@@ -661,7 +728,7 @@ export const InvoiceWorkspace: React.FC = () => {
 
       {/* Quota Banner When Limit Reached */}
       {quota.isLimitReached && (
-        <div className="bg-[#FEF2F2] border-b border-[#FECACA] px-4 sm:px-6 py-2.5 text-xs text-[#991B1B] flex flex-wrap items-center justify-between gap-2 no-print">
+        <div className="bg-red-50 border-b border-red-200 px-4 sm:px-6 py-2.5 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2 no-print">
           <span>
             <strong>
               Daily limit reached ({quota.used}/{quota.limit}):
@@ -672,7 +739,7 @@ export const InvoiceWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={() => openPlansModal("quota")}
-            className="border border-[#B91C1C] bg-[#B91C1C] px-2.5 py-1 text-[11px] font-semibold text-white rounded cursor-pointer"
+            className="border border-red-700 bg-red-700 px-2.5 py-1 text-[11px] font-semibold text-white rounded cursor-pointer"
           >
             Upgrade Plan
           </button>
@@ -687,50 +754,25 @@ export const InvoiceWorkspace: React.FC = () => {
             customization={customization}
             availableTemplates={availableTemplates}
             canRemoveWatermark={isPaidSubscriber}
+            downloadingKey={activeExport}
             onSelectTemplate={handleSelectFromGallery}
+            onDownloadTemplate={handleDownloadFromGallery}
           />
         ) : (
-          <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[460px_1fr] xl:grid-cols-[510px_1fr] max-w-[1600px] w-full mx-auto">
-            {/* Mobile Edit/Preview Switcher */}
-            <div className="flex lg:hidden border-b border-[#D1D5DB] bg-white p-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setMobilePane("edit")}
-                className={`flex-1 py-2 text-xs font-semibold rounded border flex items-center justify-center gap-1.5 cursor-pointer ${
-                  mobilePane === "edit"
-                    ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                    : "bg-white text-[#374151] border-[#D1D5DB]"
-                }`}
-              >
-                <PenLine className="h-3.5 w-3.5" />
-                Edit Invoice
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobilePane("preview")}
-                className={`flex-1 py-2 text-xs font-semibold rounded border flex items-center justify-center gap-1.5 cursor-pointer ${
-                  mobilePane === "preview"
-                    ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                    : "bg-white text-[#374151] border-[#D1D5DB]"
-                }`}
-              >
-                <Eye className="h-3.5 w-3.5" />
-                Live Preview
-              </button>
-            </div>
-
-            {/* Left Column: Editor Panel */}
-            <aside
-              className={`${
-                mobilePane === "edit" ? "flex" : "hidden"
-              } lg:flex flex-col border-r border-[#D1D5DB] bg-white lg:h-[calc(100vh-57px)] lg:sticky lg:top-14`}
-            >
-              {/* Quick Utility Bar */}
-              <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[#E5E7EB] bg-[#F9FAFB]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <label className="text-[11px] font-semibold text-[#6B7280] shrink-0">
-                    Template:
-                  </label>
+          <div className="flex-1 mx-auto max-w-[1440px] w-full px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[1fr_310px] gap-6 items-start">
+            {/* CENTER: DIRECT INLINE-EDITABLE LIVE A4 INVOICE CANVAS */}
+            <section className="min-w-0 flex flex-col">
+              {/* Compact Top Canvas Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3 bg-white border border-slate-200 rounded-md px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => stepTemplate(-1)}
+                    title="Previous template"
+                    className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
                   <select
                     value={customization.templateId}
                     onChange={(e) =>
@@ -739,17 +781,29 @@ export const InvoiceWorkspace: React.FC = () => {
                         templateId: e.target.value as TemplateId,
                       }))
                     }
-                    className="border border-[#D1D5DB] bg-white px-2 py-1 text-xs font-semibold text-[#111827] rounded focus:border-[#1D4ED8] focus:outline-none truncate max-w-[175px]"
+                    className="border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 rounded focus:border-[#1D4ED8] focus:outline-none"
                   >
-                    {availableTemplates.map((t) => (
+                    {availableTemplates.map((t, idx) => (
                       <option key={t.id} value={t.id}>
-                        {t.name}
+                        {idx + 1}. {t.name} ({t.category})
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => stepTemplate(1)}
+                    title="Next template"
+                    className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2">
+                  <span className="hidden xl:inline text-[11px] font-medium text-slate-500 mr-1">
+                    Hover & click any text on the sheet to edit directly
+                  </span>
+
                   <button
                     type="button"
                     onClick={() =>
@@ -758,7 +812,7 @@ export const InvoiceWorkspace: React.FC = () => {
                       )
                     }
                     title="Load sample invoice"
-                    className="inline-flex items-center gap-1 border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#F3F4F6] rounded cursor-pointer"
+                    className="inline-flex items-center gap-1 border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" />
                     Sample
@@ -767,87 +821,24 @@ export const InvoiceWorkspace: React.FC = () => {
                     type="button"
                     onClick={() => setInvoiceData(createBlankInvoiceData())}
                     title="Clear all fields"
-                    className="inline-flex items-center gap-1 border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#F3F4F6] rounded cursor-pointer"
+                    className="inline-flex items-center gap-1 border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
                   >
                     <Eraser className="h-3 w-3" />
                     Clear
                   </button>
-                </div>
-              </div>
 
-              <div className="flex-1 min-h-0">
-                <InvoiceEditorForm
-                  data={invoiceData}
-                  customization={customization}
-                  availableTemplates={availableTemplates}
-                  isPaidSubscriber={isPaidSubscriber}
-                  onRequestWatermarkRemoval={() => openPlansModal("watermark")}
-                  onChangeData={setInvoiceData}
-                  onChangeCustomization={setCustomization}
-                />
-              </div>
-            </aside>
-
-            {/* Right Column: Live A4 Preview Stage */}
-            <section
-              className={`${
-                mobilePane === "preview" ? "flex" : "hidden"
-              } lg:flex flex-col bg-[#E8EAEE] min-h-[calc(100vh-57px)]`}
-            >
-              {/* Preview Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2.5 border-b border-[#D1D5DB] bg-[#F4F5F7]">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => stepTemplate(-1)}
-                    title="Previous template"
-                    className="p-1.5 border border-[#D1D5DB] bg-white text-[#374151] hover:bg-[#F9FAFB] rounded cursor-pointer"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <div className="text-xs">
-                    <span className="font-semibold text-[#111827]">
-                      {currentTemplate.name}
-                    </span>
-                    <span className="text-[#6B7280] ml-1.5">
-                      ({currentTemplateIndex + 1} / {availableTemplates.length})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => stepTemplate(1)}
-                    title="Next template"
-                    className="p-1.5 border border-[#D1D5DB] bg-white text-[#374151] hover:bg-[#F9FAFB] rounded cursor-pointer"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="hidden sm:block text-xs text-[#4B5563]">
-                    {customization.showAmountPaid ? "Balance Due:" : "Total:"}{" "}
-                    <strong className="text-[#111827] tabular-nums">
-                      {formatMoney(
-                        customization.showAmountPaid
-                          ? totals.balanceDue
-                          : totals.total,
-                        invoiceData.currency
-                      )}
-                    </strong>
-                  </div>
-
-                  <div className="flex border border-[#D1D5DB] rounded overflow-hidden bg-white">
+                  <div className="hidden sm:flex border border-slate-300 rounded overflow-hidden bg-white">
                     {(["fit", "75", "100"] as const).map((mode, idx) => (
                       <button
                         key={mode}
                         type="button"
                         onClick={() => setZoomMode(mode)}
-                        className={`px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                          idx > 0 ? "border-l border-[#D1D5DB]" : ""
+                        className={`px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          idx > 0 ? "border-l border-slate-300" : ""
                         } ${
                           zoomMode === mode
-                            ? "bg-[#111827] text-white"
-                            : "bg-white text-[#4B5563] hover:bg-[#F3F4F6]"
+                            ? "bg-slate-900 text-white"
+                            : "bg-white text-slate-600 hover:bg-slate-50"
                         }`}
                       >
                         {mode === "fit" ? "Fit" : `${mode}%`}
@@ -857,10 +848,10 @@ export const InvoiceWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              {/* Scaled A4 Sheet Container */}
+              {/* Interactive A4 Sheet Stage */}
               <div
-                ref={previewContainerRef}
-                className="flex-1 overflow-auto p-6 flex justify-center items-start"
+                ref={canvasStageRef}
+                className="w-full overflow-x-auto pb-8 flex justify-center"
               >
                 <div
                   style={{
@@ -869,7 +860,7 @@ export const InvoiceWorkspace: React.FC = () => {
                   }}
                 >
                   <div
-                    className="shadow-lg border border-[#D1D5DB] bg-white origin-top-left"
+                    className="shadow-md border border-slate-300 bg-white origin-top-left"
                     style={{
                       width: "794px",
                       transform: `scale(${effectiveScale})`,
@@ -880,16 +871,377 @@ export const InvoiceWorkspace: React.FC = () => {
                       data={invoiceData}
                       customization={customization}
                       canRemoveWatermark={isPaidSubscriber}
+                      editable
+                      onChangeData={setInvoiceData}
+                      onChangeCustomization={setCustomization}
                     />
                   </div>
                 </div>
               </div>
             </section>
+
+            {/* RIGHT RAIL: EXPORT (PDF / WORD / EXCEL / PRINT) & CLEAN STYLE CONTROLS */}
+            <aside className="space-y-4 lg:sticky lg:top-[76px]">
+              {/* Export & Download Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Export Invoice
+                  </span>
+                  <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                    {formatMoney(
+                      customization.showAmountPaid
+                        ? totals.balanceDue
+                        : totals.total,
+                      invoiceData.currency
+                    )}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void runExportPipeline("pdf")}
+                  className="w-full py-2.5 px-3 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold rounded flex items-center justify-center gap-2 disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {activeExport === "pdf" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span>
+                    {activeExport === "pdf" ? "Generating PDF..." : "Download PDF"}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runExportPipeline("word")}
+                    className="py-2 px-2.5 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {activeExport === "word" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
+                    <span>Word (.docx)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runExportPipeline("excel")}
+                    className="py-2 px-2.5 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {activeExport === "excel" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                    )}
+                    <span>Excel (.xlsx)</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void runExportPipeline("print")}
+                  className="w-full py-2 px-3 border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Print Invoice</span>
+                </button>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>{currentTemplate.name}</span>
+                  <span className="font-semibold text-slate-700 tabular-nums">
+                    {quota.isUnlimited
+                      ? "Unlimited Plan"
+                      : `${quota.remaining ?? 0}/${quota.limit ?? 7} left today`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Document Basics Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Document & Currency
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("templates")}
+                    className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                  >
+                    All {availableTemplates.length} Templates
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Document Heading
+                  </label>
+                  <input
+                    type="text"
+                    value={invoiceData.documentTitle}
+                    onChange={(e) =>
+                      setInvoiceData((p) => ({
+                        ...p,
+                        documentTitle: e.target.value,
+                      }))
+                    }
+                    placeholder="INVOICE"
+                    className={selectCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Currency
+                  </label>
+                  <select
+                    value={invoiceData.currency}
+                    onChange={(e) =>
+                      setInvoiceData((p) => ({
+                        ...p,
+                        currency: e.target.value as CurrencyCode,
+                      }))
+                    }
+                    className={selectCls}
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol}) — {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Customize Appearance & Watermark Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-4">
+                <div className="flex items-center gap-1.5 border-b border-slate-100 pb-2">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Style & Watermark
+                  </span>
+                </div>
+
+                {/* Accent Swatches */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
+                    Accent Color
+                  </label>
+                  <div className="grid grid-cols-8 gap-1.5 mb-2">
+                    {ACCENT_PRESETS.map((swatch) => {
+                      const active =
+                        customization.accentColor.toLowerCase() ===
+                        swatch.hex.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          title={swatch.name}
+                          onClick={() =>
+                            setCustomization((p) => ({
+                              ...p,
+                              accentColor: swatch.hex,
+                            }))
+                          }
+                          className={`h-6 w-full rounded-[3px] border cursor-pointer ${
+                            active
+                              ? "ring-2 ring-slate-900 ring-offset-1 border-white"
+                              : "border-black/15"
+                          }`}
+                          style={{ backgroundColor: swatch.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={customization.accentColor}
+                      onChange={(e) =>
+                        setCustomization((p) => ({
+                          ...p,
+                          accentColor: e.target.value,
+                        }))
+                      }
+                      className="h-7 w-9 border border-slate-300 bg-white p-0.5 rounded cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={customization.accentColor}
+                      onChange={(e) =>
+                        setCustomization((p) => ({
+                          ...p,
+                          accentColor: e.target.value,
+                        }))
+                      }
+                      className={`${selectCls} font-mono uppercase`}
+                    />
+                  </div>
+                </div>
+
+                {/* Font & Density */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Font
+                    </label>
+                    <div className="grid grid-cols-3 border border-slate-300 rounded overflow-hidden">
+                      {(["sans", "serif", "mono"] as FontChoice[]).map(
+                        (f, i) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() =>
+                              setCustomization((p) => ({ ...p, fontFamily: f }))
+                            }
+                            className={`py-1 text-[10.5px] font-semibold capitalize cursor-pointer ${
+                              i > 0 ? "border-l border-slate-300" : ""
+                            } ${
+                              customization.fontFamily === f
+                                ? "bg-[#1D4ED8] text-white"
+                                : "bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            {f}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Spacing
+                    </label>
+                    <div className="grid grid-cols-3 border border-slate-300 rounded overflow-hidden">
+                      {(
+                        [
+                          ["compact", "Tight"],
+                          ["standard", "Std"],
+                          ["spacious", "Airy"],
+                        ] as [DensityChoice, string][]
+                      ).map(([d, lbl], i) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() =>
+                            setCustomization((p) => ({ ...p, density: d }))
+                          }
+                          className={`py-1 text-[10.5px] font-semibold cursor-pointer ${
+                            i > 0 ? "border-l border-slate-300" : ""
+                          } ${
+                            customization.density === d
+                              ? "bg-[#1D4ED8] text-white"
+                              : "bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Remove Watermark Control */}
+                <div className="border border-slate-200 bg-slate-50 p-3 rounded flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                      <span>Remove Watermark</span>
+                      {!isPaidSubscriber ? (
+                        <Lock className="h-3 w-3 text-[#1D4ED8]" />
+                      ) : (
+                        <Check className="h-3 w-3 text-emerald-700" />
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 mt-0.5">
+                      {isPaidSubscriber
+                        ? "Unlocked on your plan"
+                        : "Requires Basic, Pro, or Premium"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isPaidSubscriber) {
+                        openPlansModal("watermark");
+                        return;
+                      }
+                      setCustomization((p) => ({
+                        ...p,
+                        removeWatermark: !p.removeWatermark,
+                      }));
+                    }}
+                    className={`shrink-0 px-2.5 py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                      isPaidSubscriber && customization.removeWatermark
+                        ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                        : isPaidSubscriber
+                        ? "bg-white text-slate-800 border-slate-300 hover:bg-slate-100"
+                        : "bg-slate-900 text-white border-slate-900 hover:bg-[#1D4ED8] hover:border-[#1D4ED8]"
+                    }`}
+                  >
+                    {isPaidSubscriber
+                      ? customization.removeWatermark
+                        ? "Removed"
+                        : "Remove"
+                      : "Upgrade"}
+                  </button>
+                </div>
+
+                {/* Quick Field Visibility */}
+                <div className="pt-1 border-t border-slate-100">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Visible Sections
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        ["showLogo", "Logo"],
+                        ["showPoNumber", "PO Number"],
+                        ["showItemDetails", "Item Details"],
+                        ["showTax", "Tax / GST"],
+                        ["showDiscount", "Discount"],
+                        ["showShipping", "Shipping"],
+                        ["showAmountPaid", "Amount Paid"],
+                        ["showPaymentDetails", "Payment Info"],
+                        ["showNotes", "Notes"],
+                        ["showTerms", "Terms"],
+                        ["showSignature", "Signature"],
+                      ] as [keyof InvoiceCustomization, string][]
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer py-0.5"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(customization[key])}
+                          onChange={(e) =>
+                            setCustomization((p) => ({
+                              ...p,
+                              [key]: e.target.checked,
+                            }))
+                          }
+                          className="h-3.5 w-3.5 accent-[#1D4ED8]"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </aside>
           </div>
         )}
       </main>
 
-      {/* Off-screen Full-Scale Render Target for PDF Export & Clean Print */}
+      {/* Off-screen Full-Scale Read-Only Sheet for Crisp PDF Export & Print */}
       <div
         ref={exportSheetRef}
         className="print-only-sheet"
@@ -906,7 +1258,7 @@ export const InvoiceWorkspace: React.FC = () => {
         <InvoiceTemplateRenderer
           id="invoice-export-sheet"
           data={invoiceData}
-          customization={customization}
+          customization={exportOverride ?? customization}
           canRemoveWatermark={isPaidSubscriber}
         />
       </div>

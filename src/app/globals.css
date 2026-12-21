@@ -22,6 +22,67 @@ body {
   color: var(--foreground);
 }
 
+.inline-inv-input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  transition: background-color 120ms ease, border-color 120ms ease;
+  outline: none;
+}
+
+.inline-inv-input:hover {
+  background-color: rgba(29, 78, 216, 0.05);
+  border-color: rgba(29, 78, 216, 0.35);
+}
+
+.inline-inv-input:focus {
+  background-color: #ffffff;
+  border-color: #1d4ed8;
+  color: #111827 !important;
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.14);
+}
+
+.inline-inv-input::placeholder {
+  color: #9ca3af;
+  font-weight: 400;
+}
+
+.inline-inv-input-light {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  transition: background-color 120ms ease, border-color 120ms ease;
+  outline: none;
+}
+
+.inline-inv-input-light:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.inline-inv-input-light:focus {
+  background-color: rgba(15, 23, 42, 0.45);
+  border-color: #ffffff;
+  color: #ffffff !important;
+}
+
+.inline-inv-input-light::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 400;
+}
+
 @media print {
   @page {
     size: A4 portrait;

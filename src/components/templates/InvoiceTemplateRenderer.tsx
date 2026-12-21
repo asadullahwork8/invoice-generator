@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { createContext, useContext, useRef } from "react";
 import {
   calculateInvoiceTotals,
   formatDateDisplay,
@@ -10,6 +10,7 @@ import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/plans";
 import {
   InvoiceCustomization,
   InvoiceData,
+  InvoiceLineItem,
   InvoiceTotals,
   PartyInfo,
 } from "@/types/invoice";
@@ -19,7 +20,26 @@ interface RendererProps {
   customization: InvoiceCustomization;
   id?: string;
   canRemoveWatermark?: boolean;
+  editable?: boolean;
+  onChangeData?: React.Dispatch<React.SetStateAction<InvoiceData>>;
+  onChangeCustomization?: React.Dispatch<
+    React.SetStateAction<InvoiceCustomization>
+  >;
 }
+
+interface EditContextValue {
+  editable: boolean;
+  data: InvoiceData | null;
+  onChangeData?: React.Dispatch<React.SetStateAction<InvoiceData>>;
+  onChangeCustomization?: React.Dispatch<
+    React.SetStateAction<InvoiceCustomization>
+  >;
+}
+
+const InvoiceEditContext = createContext<EditContextValue>({
+  editable: false,
+  data: null,
+});
 
 function InvoiceWatermark({ accent }: { accent: string }) {
   return (
@@ -202,8 +222,106 @@ function PartyLines({
   light?: boolean;
   align?: "left" | "right";
 }) {
+  const ctx = useContext(InvoiceEditContext);
   const primaryColor = light ? "#FFFFFF" : "#111827";
   const secondaryColor = light ? "rgba(255,255,255,0.82)" : "#4B5563";
+
+  if (ctx.editable && ctx.onChangeData) {
+    const role: "sender" | "client" =
+      party === ctx.data?.sender ? "sender" : "client";
+    const inputClass = light ? "inline-inv-input-light" : "inline-inv-input";
+    const updateField = (field: keyof PartyInfo, val: string) => {
+      ctx.onChangeData?.((prev) => ({
+        ...prev,
+        [role]: { ...prev[role], [field]: val },
+      }));
+    };
+
+    return (
+      <div
+        style={{
+          textAlign: align,
+          lineHeight: 1.38,
+          display: "flex",
+          flexDirection: "column",
+          gap: "2px",
+          minWidth: "210px",
+        }}
+      >
+        <input
+          type="text"
+          value={party.company}
+          onChange={(e) => updateField("company", e.target.value)}
+          placeholder={role === "sender" ? "Your Company Name" : "Client Company"}
+          className={inputClass}
+          style={{
+            fontWeight: 700,
+            fontSize: "13.5px",
+            color: primaryColor,
+            textAlign: align,
+            width: "100%",
+          }}
+        />
+        <input
+          type="text"
+          value={party.name}
+          onChange={(e) => updateField("name", e.target.value)}
+          placeholder={role === "sender" ? "Your Name" : "Client Contact Name"}
+          className={inputClass}
+          style={{ fontSize: "11.5px", color: secondaryColor, textAlign: align, width: "100%" }}
+        />
+        <input
+          type="text"
+          value={party.address}
+          onChange={(e) => updateField("address", e.target.value)}
+          placeholder="Street Address"
+          className={inputClass}
+          style={{ fontSize: "11.5px", color: secondaryColor, textAlign: align, width: "100%" }}
+        />
+        <input
+          type="text"
+          value={party.cityStateZip}
+          onChange={(e) => updateField("cityStateZip", e.target.value)}
+          placeholder="City, State / Postal Code"
+          className={inputClass}
+          style={{ fontSize: "11.5px", color: secondaryColor, textAlign: align, width: "100%" }}
+        />
+        <div
+          style={{
+            display: "flex",
+            gap: "6px",
+            justifyContent: align === "right" ? "flex-end" : "flex-start",
+          }}
+        >
+          <input
+            type="text"
+            value={party.email}
+            onChange={(e) => updateField("email", e.target.value)}
+            placeholder="Email address"
+            className={inputClass}
+            style={{ fontSize: "11px", color: secondaryColor, textAlign: align, width: "55%" }}
+          />
+          <input
+            type="text"
+            value={party.phone}
+            onChange={(e) => updateField("phone", e.target.value)}
+            placeholder="Phone"
+            className={inputClass}
+            style={{ fontSize: "11px", color: secondaryColor, textAlign: align, width: "45%" }}
+          />
+        </div>
+        <input
+          type="text"
+          value={party.taxId}
+          onChange={(e) => updateField("taxId", e.target.value)}
+          placeholder="Tax ID / VAT / NTN (optional)"
+          className={inputClass}
+          style={{ fontSize: "11px", color: secondaryColor, textAlign: align, width: "100%" }}
+        />
+      </div>
+    );
+  }
+
   const lines = [
     party.name && party.company ? party.name : "",
     party.address,
@@ -250,6 +368,106 @@ function LogoBlock({
   customization: InvoiceCustomization;
   maxHeight?: number;
 }) {
+  const ctx = useContext(InvoiceEditContext);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024 * 1.5) {
+      alert("Please choose a logo smaller than 1.5 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        ctx.onChangeData?.((prev) => ({
+          ...prev,
+          sender: { ...prev.sender, logoDataUrl: reader.result as string },
+        }));
+        ctx.onChangeCustomization?.((prev) => ({ ...prev, showLogo: true }));
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  if (ctx.editable && ctx.onChangeData) {
+    if (!customization.showLogo) return null;
+    return (
+      <div style={{ marginBottom: "10px", display: "inline-block" }}>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          onChange={handleUpload}
+          style={{ display: "none" }}
+        />
+        {data.sender.logoDataUrl ? (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={data.sender.logoDataUrl}
+              alt={data.sender.company || "Company Logo"}
+              onClick={() => fileRef.current?.click()}
+              title="Click to replace logo"
+              style={{
+                maxHeight: `${maxHeight}px`,
+                maxWidth: "170px",
+                objectFit: "contain",
+                display: "block",
+                cursor: "pointer",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                ctx.onChangeData?.((prev) => ({
+                  ...prev,
+                  sender: { ...prev.sender, logoDataUrl: "" },
+                }))
+              }
+              title="Remove logo"
+              style={{
+                fontSize: "10px",
+                padding: "2px 6px",
+                border: "1px solid rgba(148,163,184,0.6)",
+                backgroundColor: "#FFFFFF",
+                color: "#B91C1C",
+                borderRadius: "3px",
+                cursor: "pointer",
+                fontWeight: 600,
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            style={{
+              height: "44px",
+              padding: "0 14px",
+              border: "1px dashed rgba(148,163,184,0.85)",
+              backgroundColor: "rgba(248,250,252,0.7)",
+              color: "#475569",
+              fontSize: "11px",
+              fontWeight: 600,
+              borderRadius: "4px",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+            }}
+          >
+            + Add Your Logo
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (!customization.showLogo || !data.sender.logoDataUrl) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -328,10 +546,61 @@ function ItemsTable({
     },
   };
 
+  const ctx = useContext(InvoiceEditContext);
   const isGrid = variant === "grid-bordered";
   const isStriped = variant === "striped";
 
+  const updateItem = (
+    id: string,
+    field: keyof InvoiceLineItem,
+    value: string | number
+  ) => {
+    ctx.onChangeData?.((prev) => ({
+      ...prev,
+      items: prev.items.map((it) =>
+        it.id === id ? { ...it, [field]: value } : it
+      ),
+    }));
+  };
+
+  const addItem = () => {
+    ctx.onChangeData?.((prev) => ({
+      ...prev,
+      items: [
+        ...prev.items,
+        {
+          id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          description: "",
+          details: "",
+          quantity: 1,
+          unit: "hrs",
+          unitPrice: 0,
+        },
+      ],
+    }));
+  };
+
+  const removeItem = (id: string) => {
+    ctx.onChangeData?.((prev) =>
+      prev.items.length <= 1
+        ? prev
+        : { ...prev, items: prev.items.filter((it) => it.id !== id) }
+    );
+  };
+
+  const moveItem = (index: number, delta: -1 | 1) => {
+    ctx.onChangeData?.((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.items.length) return prev;
+      const copy = [...prev.items];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return { ...prev, items: copy };
+    });
+  };
+
   return (
+    <div>
     <table
       style={{
         width: "100%",
@@ -346,7 +615,7 @@ function ItemsTable({
             style={{
               textAlign: "left",
               padding: cellPad,
-              width: "48%",
+              width: ctx.editable ? "44%" : "48%",
               fontWeight: 600,
               fontSize: "10.5px",
               letterSpacing: "0.06em",
@@ -360,7 +629,7 @@ function ItemsTable({
             style={{
               textAlign: "right",
               padding: cellPad,
-              width: "14%",
+              width: ctx.editable ? "16%" : "14%",
               fontWeight: 600,
               fontSize: "10.5px",
               letterSpacing: "0.06em",
@@ -374,7 +643,7 @@ function ItemsTable({
             style={{
               textAlign: "right",
               padding: cellPad,
-              width: "19%",
+              width: "18%",
               fontWeight: 600,
               fontSize: "10.5px",
               letterSpacing: "0.06em",
@@ -388,7 +657,7 @@ function ItemsTable({
             style={{
               textAlign: "right",
               padding: cellPad,
-              width: "19%",
+              width: ctx.editable ? "22%" : "19%",
               fontWeight: 600,
               fontSize: "10.5px",
               letterSpacing: "0.06em",
@@ -408,6 +677,7 @@ function ItemsTable({
           return (
             <tr
               key={item.id}
+              className={ctx.editable ? "group" : undefined}
               style={{
                 backgroundColor:
                   isStriped && idx % 2 === 1 ? "#F9FAFB" : "transparent",
@@ -422,20 +692,49 @@ function ItemsTable({
                   wordBreak: "break-word",
                 }}
               >
-                <div style={{ fontWeight: 600, color: "#111827" }}>
-                  {item.description || "Untitled Line Item"}
-                </div>
-                {customization.showItemDetails && item.details && (
-                  <div
-                    style={{
-                      fontSize: "11px",
-                      color: "#6B7280",
-                      marginTop: "2px",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {item.details}
+                {ctx.editable ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                    <input
+                      type="text"
+                      value={item.description}
+                      onChange={(e) =>
+                        updateItem(item.id, "description", e.target.value)
+                      }
+                      placeholder="Item or service description..."
+                      className="inline-inv-input"
+                      style={{ fontWeight: 600, color: "#111827", width: "100%" }}
+                    />
+                    {customization.showItemDetails && (
+                      <input
+                        type="text"
+                        value={item.details}
+                        onChange={(e) =>
+                          updateItem(item.id, "details", e.target.value)
+                        }
+                        placeholder="Optional item details..."
+                        className="inline-inv-input"
+                        style={{ fontSize: "11px", color: "#6B7280", width: "100%" }}
+                      />
+                    )}
                   </div>
+                ) : (
+                  <>
+                    <div style={{ fontWeight: 600, color: "#111827" }}>
+                      {item.description || "Untitled Line Item"}
+                    </div>
+                    {customization.showItemDetails && item.details && (
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "#6B7280",
+                          marginTop: "2px",
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {item.details}
+                      </div>
+                    )}
+                  </>
                 )}
               </td>
               <td
@@ -448,13 +747,39 @@ function ItemsTable({
                   border: isGrid ? "1px solid #CBD5E1" : undefined,
                 }}
               >
-                {item.quantity}
-                {item.unit ? (
-                  <span style={{ color: "#6B7280", fontSize: "10.5px" }}>
-                    {" "}
-                    {item.unit}
-                  </span>
-                ) : null}
+                {ctx.editable ? (
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "3px" }}>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={item.quantity}
+                      onChange={(e) =>
+                        updateItem(item.id, "quantity", parseFloat(e.target.value) || 0)
+                      }
+                      className="inline-inv-input"
+                      style={{ width: "44px", textAlign: "right" }}
+                    />
+                    <input
+                      type="text"
+                      value={item.unit}
+                      onChange={(e) => updateItem(item.id, "unit", e.target.value)}
+                      placeholder="unit"
+                      className="inline-inv-input"
+                      style={{ width: "36px", textAlign: "left", fontSize: "10.5px", color: "#6B7280" }}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    {item.quantity}
+                    {item.unit ? (
+                      <span style={{ color: "#6B7280", fontSize: "10.5px" }}>
+                        {" "}
+                        {item.unit}
+                      </span>
+                    ) : null}
+                  </>
+                )}
               </td>
               <td
                 style={{
@@ -466,7 +791,21 @@ function ItemsTable({
                   border: isGrid ? "1px solid #CBD5E1" : undefined,
                 }}
               >
-                {formatMoney(item.unitPrice, data.currency)}
+                {ctx.editable ? (
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={item.unitPrice}
+                    onChange={(e) =>
+                      updateItem(item.id, "unitPrice", parseFloat(e.target.value) || 0)
+                    }
+                    className="inline-inv-input"
+                    style={{ width: "84px", textAlign: "right" }}
+                  />
+                ) : (
+                  formatMoney(item.unitPrice, data.currency)
+                )}
               </td>
               <td
                 style={{
@@ -479,13 +818,94 @@ function ItemsTable({
                   border: isGrid ? "1px solid #CBD5E1" : undefined,
                 }}
               >
-                {formatMoney(lineTotal, data.currency)}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "6px" }}>
+                  <span>{formatMoney(lineTotal, data.currency)}</span>
+                  {ctx.editable && (
+                    <span className="inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveItem(idx, -1)}
+                        title="Move up"
+                        style={{
+                          fontSize: "10px",
+                          padding: "0 4px",
+                          border: "1px solid #CBD5E1",
+                          background: "#FFF",
+                          color: "#334155",
+                          borderRadius: "2px",
+                          cursor: idx === 0 ? "default" : "pointer",
+                          opacity: idx === 0 ? 0.35 : 1,
+                        }}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === data.items.length - 1}
+                        onClick={() => moveItem(idx, 1)}
+                        title="Move down"
+                        style={{
+                          fontSize: "10px",
+                          padding: "0 4px",
+                          border: "1px solid #CBD5E1",
+                          background: "#FFF",
+                          color: "#334155",
+                          borderRadius: "2px",
+                          cursor: idx === data.items.length - 1 ? "default" : "pointer",
+                          opacity: idx === data.items.length - 1 ? 0.35 : 1,
+                        }}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        disabled={data.items.length <= 1}
+                        onClick={() => removeItem(item.id)}
+                        title="Delete line item"
+                        style={{
+                          fontSize: "10px",
+                          padding: "0 4px",
+                          border: "1px solid #FECACA",
+                          background: "#FEF2F2",
+                          color: "#B91C1C",
+                          borderRadius: "2px",
+                          cursor: data.items.length <= 1 ? "default" : "pointer",
+                          opacity: data.items.length <= 1 ? 0.35 : 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )}
+                </div>
               </td>
             </tr>
           );
         })}
       </tbody>
     </table>
+    {ctx.editable && (
+      <div style={{ marginTop: "8px" }}>
+        <button
+          type="button"
+          onClick={addItem}
+          style={{
+            padding: "5px 11px",
+            fontSize: "11px",
+            fontWeight: 600,
+            color: accent,
+            backgroundColor: hexToRgba(accent, 0.06),
+            border: `1px dashed ${accent}`,
+            borderRadius: "4px",
+            cursor: "pointer",
+          }}
+        >
+          + Add Line Item
+        </button>
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -502,6 +922,381 @@ function TotalsBlock({
   accent: string;
   styleVariant?: "standard" | "tinted" | "solid-total" | "boxed" | "minimal";
 }) {
+  const ctx = useContext(InvoiceEditContext);
+
+  const containerStyle: React.CSSProperties =
+    styleVariant === "boxed"
+      ? {
+          border: "1px solid #CBD5E1",
+          padding: "14px 16px",
+          backgroundColor: "#F8FAFC",
+        }
+      : styleVariant === "tinted"
+      ? {
+          backgroundColor: hexToRgba(accent, 0.06),
+          borderLeft: `3px solid ${accent}`,
+          padding: "14px 16px",
+        }
+      : {};
+
+  if (ctx.editable && ctx.onChangeData && ctx.onChangeCustomization) {
+    const miniBtn: React.CSSProperties = {
+      fontSize: "10.5px",
+      fontWeight: 600,
+      color: accent,
+      background: "transparent",
+      border: "none",
+      padding: "2px 4px",
+      cursor: "pointer",
+    };
+
+    return (
+      <div style={{ width: "310px", ...containerStyle }}>
+        {/* Subtotal */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            padding: "5px 0",
+            fontSize: "12px",
+            color: "#374151",
+          }}
+        >
+          <span>Subtotal</span>
+          <span style={{ fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>
+            {formatMoney(totals.subtotal, data.currency)}
+          </span>
+        </div>
+
+        {/* Discount inline */}
+        {customization.showDiscount && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "4px 0",
+              fontSize: "12px",
+              color: "#4B5563",
+              gap: "6px",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <span>Discount</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={data.discountValue}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    discountValue: parseFloat(e.target.value) || 0,
+                  }))
+                }
+                className="inline-inv-input"
+                style={{ width: "48px", textAlign: "right", border: "1px solid #E2E8F0" }}
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    discountType: p.discountType === "percent" ? "fixed" : "percent",
+                  }))
+                }
+                title="Switch between % and fixed amount"
+                style={{
+                  fontSize: "10px",
+                  padding: "1px 5px",
+                  border: "1px solid #CBD5E1",
+                  background: "#FFF",
+                  borderRadius: "2px",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                }}
+              >
+                {data.discountType === "percent" ? "%" : data.currency}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showDiscount: false }))
+                }
+                title="Remove discount"
+                style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+              >
+                ×
+              </button>
+            </span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              -{formatMoney(totals.discountAmount, data.currency)}
+            </span>
+          </div>
+        )}
+
+        {/* Tax / GST inline */}
+        {customization.showTax && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "4px 0",
+              fontSize: "12px",
+              color: "#374151",
+              gap: "6px",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <input
+                type="text"
+                value={data.taxLabel}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({ ...p, taxLabel: e.target.value }))
+                }
+                placeholder="Tax / GST"
+                className="inline-inv-input"
+                style={{ width: "54px" }}
+              />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={data.taxRate}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    taxRate: parseFloat(e.target.value) || 0,
+                  }))
+                }
+                className="inline-inv-input"
+                style={{ width: "44px", textAlign: "right", border: "1px solid #E2E8F0" }}
+              />
+              <span style={{ fontSize: "11px", color: "#6B7280" }}>%</span>
+              <button
+                type="button"
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showTax: false }))
+                }
+                title="Remove tax"
+                style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+              >
+                ×
+              </button>
+            </span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {formatMoney(totals.taxAmount, data.currency)}
+            </span>
+          </div>
+        )}
+
+        {/* Shipping inline */}
+        {customization.showShipping && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "4px 0",
+              fontSize: "12px",
+              color: "#374151",
+              gap: "6px",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <span>Shipping</span>
+              <button
+                type="button"
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showShipping: false }))
+                }
+                title="Remove shipping"
+                style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+              >
+                ×
+              </button>
+            </span>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={data.shipping}
+              onChange={(e) =>
+                ctx.onChangeData?.((p) => ({
+                  ...p,
+                  shipping: parseFloat(e.target.value) || 0,
+                }))
+              }
+              className="inline-inv-input"
+              style={{ width: "80px", textAlign: "right", border: "1px solid #E2E8F0" }}
+            />
+          </div>
+        )}
+
+        {/* Quick add row for hidden adjustments */}
+        {(!customization.showDiscount ||
+          !customization.showTax ||
+          !customization.showShipping ||
+          !customization.showAmountPaid) && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: "6px",
+              padding: "5px 0 2px 0",
+            }}
+          >
+            {!customization.showDiscount && (
+              <button
+                type="button"
+                style={miniBtn}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showDiscount: true }))
+                }
+              >
+                + Discount
+              </button>
+            )}
+            {!customization.showTax && (
+              <button
+                type="button"
+                style={miniBtn}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showTax: true }))
+                }
+              >
+                + Tax / GST
+              </button>
+            )}
+            {!customization.showShipping && (
+              <button
+                type="button"
+                style={miniBtn}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showShipping: true }))
+                }
+              >
+                + Shipping
+              </button>
+            )}
+            {!customization.showAmountPaid && (
+              <button
+                type="button"
+                style={miniBtn}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showAmountPaid: true }))
+                }
+              >
+                + Amount Paid
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Total */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginTop: "8px",
+            padding:
+              styleVariant === "solid-total" ? "10px 12px" : "10px 0 4px 0",
+            backgroundColor:
+              styleVariant === "solid-total" ? accent : "transparent",
+            color: styleVariant === "solid-total" ? "#FFFFFF" : "#111827",
+            borderTop:
+              styleVariant === "solid-total"
+                ? "none"
+                : `2px solid ${styleVariant === "minimal" ? "#111827" : accent}`,
+            fontWeight: 700,
+            fontSize: "14.5px",
+          }}
+        >
+          <span>Total</span>
+          <span
+            style={{
+              fontVariantNumeric: "tabular-nums",
+              color:
+                styleVariant === "solid-total"
+                  ? "#FFFFFF"
+                  : styleVariant === "minimal"
+                  ? accent
+                  : "#111827",
+            }}
+          >
+            {formatMoney(totals.total, data.currency)}
+          </span>
+        </div>
+
+        {/* Amount Paid & Balance Due */}
+        {customization.showAmountPaid && (
+          <>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "6px 0 3px 0",
+                fontSize: "12px",
+                color: "#4B5563",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <span>Amount Paid</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    ctx.onChangeCustomization?.((p) => ({
+                      ...p,
+                      showAmountPaid: false,
+                    }))
+                  }
+                  title="Remove amount paid"
+                  style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+                >
+                  ×
+                </button>
+              </span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={data.amountPaid}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    amountPaid: parseFloat(e.target.value) || 0,
+                  }))
+                }
+                className="inline-inv-input"
+                style={{ width: "80px", textAlign: "right", border: "1px solid #E2E8F0" }}
+              />
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                padding: "6px 0 0 0",
+                fontSize: "13px",
+                fontWeight: 700,
+                color: accent,
+                borderTop: "1px solid #E5E7EB",
+              }}
+            >
+              <span>Balance Due</span>
+              <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                {formatMoney(totals.balanceDue, data.currency)}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   const rows: { label: string; value: string; subtle?: boolean }[] = [
     { label: "Subtotal", value: formatMoney(totals.subtotal, data.currency) },
   ];
@@ -529,21 +1324,6 @@ function TotalsBlock({
       value: formatMoney(totals.shippingAmount, data.currency),
     });
   }
-
-  const containerStyle: React.CSSProperties =
-    styleVariant === "boxed"
-      ? {
-          border: "1px solid #CBD5E1",
-          padding: "14px 16px",
-          backgroundColor: "#F8FAFC",
-        }
-      : styleVariant === "tinted"
-      ? {
-          backgroundColor: hexToRgba(accent, 0.06),
-          borderLeft: `3px solid ${accent}`,
-          padding: "14px 16px",
-        }
-      : {};
 
   return (
     <div style={{ width: "280px", ...containerStyle }}>
@@ -649,6 +1429,333 @@ function FooterSections({
   customization: InvoiceCustomization;
   accent: string;
 }) {
+  const ctx = useContext(InvoiceEditContext);
+
+  if (ctx.editable && ctx.onChangeData && ctx.onChangeCustomization) {
+    const showPay = customization.showPaymentDetails;
+    const showNotes = customization.showNotes;
+    const showTerms = customization.showTerms;
+    const showSig = customization.showSignature;
+    const addBtnStyle: React.CSSProperties = {
+      fontSize: "10.5px",
+      fontWeight: 600,
+      color: accent,
+      background: "transparent",
+      border: `1px dashed ${accent}`,
+      borderRadius: "3px",
+      padding: "2px 7px",
+      cursor: "pointer",
+    };
+
+    return (
+      <div
+        style={{
+          marginTop: "24px",
+          paddingTop: "16px",
+          borderTop: "1px solid #E5E7EB",
+          display: "flex",
+          flexDirection: "column",
+          gap: "14px",
+        }}
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              showPay && (showNotes || showTerms) ? "1fr 1fr" : "1fr",
+            gap: "20px",
+          }}
+        >
+          {showPay && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "4px",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    color: accent,
+                  }}
+                >
+                  Payment Details
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    ctx.onChangeCustomization?.((p) => ({
+                      ...p,
+                      showPaymentDetails: false,
+                    }))
+                  }
+                  style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+                  title="Hide payment details"
+                >
+                  ×
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={data.paymentDetails}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    paymentDetails: e.target.value,
+                  }))
+                }
+                placeholder="Bank name, Account No, IBAN, EasyPaisa, or payment instructions..."
+                className="inline-inv-input"
+                style={{
+                  fontSize: "11px",
+                  color: "#374151",
+                  lineHeight: 1.45,
+                  width: "100%",
+                  resize: "vertical",
+                }}
+              />
+            </div>
+          )}
+
+          {(showNotes || showTerms) && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              {showNotes && (
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginBottom: "4px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.08em",
+                        color: "#374151",
+                      }}
+                    >
+                      Notes
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        ctx.onChangeCustomization?.((p) => ({
+                          ...p,
+                          showNotes: false,
+                        }))
+                      }
+                      style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+                      title="Hide notes"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={data.notes}
+                    onChange={(e) =>
+                      ctx.onChangeData?.((p) => ({ ...p, notes: e.target.value }))
+                    }
+                    placeholder="Add thank-you note or delivery remarks..."
+                    className="inline-inv-input"
+                    style={{
+                      fontSize: "11px",
+                      color: "#4B5563",
+                      lineHeight: 1.45,
+                      width: "100%",
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
+              )}
+
+              {showTerms && (
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginBottom: "4px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.08em",
+                        color: "#374151",
+                      }}
+                    >
+                      Terms & Conditions
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        ctx.onChangeCustomization?.((p) => ({
+                          ...p,
+                          showTerms: false,
+                        }))
+                      }
+                      style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+                      title="Hide terms"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={data.terms}
+                    onChange={(e) =>
+                      ctx.onChangeData?.((p) => ({ ...p, terms: e.target.value }))
+                    }
+                    placeholder="Payment due window, late fee terms..."
+                    className="inline-inv-input"
+                    style={{
+                      fontSize: "11px",
+                      color: "#6B7280",
+                      lineHeight: 1.45,
+                      width: "100%",
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {showSig && (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              marginTop: "6px",
+            }}
+          >
+            <div style={{ width: "220px", textAlign: "left" }}>
+              <div
+                style={{
+                  borderBottom: "1px solid #374151",
+                  height: "24px",
+                  marginBottom: "6px",
+                  display: "flex",
+                  justifyContent: "flex-end",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    ctx.onChangeCustomization?.((p) => ({
+                      ...p,
+                      showSignature: false,
+                    }))
+                  }
+                  style={{ fontSize: "11px", color: "#9CA3AF", border: "none", background: "none", cursor: "pointer" }}
+                  title="Hide signature"
+                >
+                  ×
+                </button>
+              </div>
+              <input
+                type="text"
+                value={data.signatureName}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    signatureName: e.target.value,
+                  }))
+                }
+                placeholder="Authorized Signatory Name"
+                className="inline-inv-input"
+                style={{ fontSize: "12px", fontWeight: 600, color: "#111827", width: "100%" }}
+              />
+              <input
+                type="text"
+                value={data.signatureTitle}
+                onChange={(e) =>
+                  ctx.onChangeData?.((p) => ({
+                    ...p,
+                    signatureTitle: e.target.value,
+                  }))
+                }
+                placeholder="Title / Role"
+                className="inline-inv-input"
+                style={{ fontSize: "10.5px", color: "#6B7280", width: "100%" }}
+              />
+            </div>
+          </div>
+        )}
+
+        {(!showPay || !showNotes || !showTerms || !showSig) && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+            {!showPay && (
+              <button
+                type="button"
+                style={addBtnStyle}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({
+                    ...p,
+                    showPaymentDetails: true,
+                  }))
+                }
+              >
+                + Payment Details
+              </button>
+            )}
+            {!showNotes && (
+              <button
+                type="button"
+                style={addBtnStyle}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showNotes: true }))
+                }
+              >
+                + Notes
+              </button>
+            )}
+            {!showTerms && (
+              <button
+                type="button"
+                style={addBtnStyle}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({ ...p, showTerms: true }))
+                }
+              >
+                + Terms
+              </button>
+            )}
+            {!showSig && (
+              <button
+                type="button"
+                style={addBtnStyle}
+                onClick={() =>
+                  ctx.onChangeCustomization?.((p) => ({
+                    ...p,
+                    showSignature: true,
+                  }))
+                }
+              >
+                + Signature
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const hasPayment = customization.showPaymentDetails && data.paymentDetails.trim();
   const hasNotes = customization.showNotes && data.notes.trim();
   const hasTerms = customization.showTerms && data.terms.trim();
@@ -804,8 +1911,92 @@ function MetaRows({
   light?: boolean;
   align?: "left" | "right";
 }) {
+  const ctx = useContext(InvoiceEditContext);
   const labelColor = light ? "rgba(255,255,255,0.72)" : "#6B7280";
   const valColor = light ? "#FFFFFF" : "#111827";
+
+  if (ctx.editable && ctx.onChangeData) {
+    const inputClass = light ? "inline-inv-input-light" : "inline-inv-input";
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+        {[
+          {
+            label: "Invoice #",
+            type: "text" as const,
+            value: data.invoiceNumber,
+            placeholder: "INV-2026-001",
+            onChange: (v: string) =>
+              ctx.onChangeData?.((p) => ({ ...p, invoiceNumber: v })),
+          },
+          {
+            label: "Issue Date",
+            type: "date" as const,
+            value: data.issueDate,
+            placeholder: "",
+            onChange: (v: string) =>
+              ctx.onChangeData?.((p) => ({ ...p, issueDate: v })),
+          },
+          {
+            label: "Due Date",
+            type: "date" as const,
+            value: data.dueDate,
+            placeholder: "",
+            onChange: (v: string) =>
+              ctx.onChangeData?.((p) => ({ ...p, dueDate: v })),
+          },
+          {
+            label: "Terms",
+            type: "text" as const,
+            value: data.paymentTerms,
+            placeholder: "Net 14",
+            onChange: (v: string) =>
+              ctx.onChangeData?.((p) => ({ ...p, paymentTerms: v })),
+          },
+          ...(customization.showPoNumber
+            ? [
+                {
+                  label: "PO Number",
+                  type: "text" as const,
+                  value: data.poNumber,
+                  placeholder: "PO-0001",
+                  onChange: (v: string) =>
+                    ctx.onChangeData?.((p) => ({ ...p, poNumber: v })),
+                },
+              ]
+            : []),
+        ].map((row) => (
+          <div
+            key={row.label}
+            style={{
+              display: "flex",
+              justifyContent: align === "right" ? "flex-end" : "space-between",
+              alignItems: "center",
+              gap: "10px",
+              fontSize: "11.5px",
+            }}
+          >
+            <span style={{ color: labelColor, whiteSpace: "nowrap" }}>
+              {row.label}:
+            </span>
+            <input
+              type={row.type}
+              value={row.value}
+              placeholder={row.placeholder}
+              onChange={(e) => row.onChange(e.target.value)}
+              className={inputClass}
+              style={{
+                color: valColor,
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                width: "122px",
+                textAlign: "right",
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   const entries: [string, string][] = [
     ["Invoice #", data.invoiceNumber || "—"],
@@ -852,6 +2043,9 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   customization,
   id,
   canRemoveWatermark = false,
+  editable = false,
+  onChangeData,
+  onChangeCustomization,
 }) => {
   const showWatermark = !(canRemoveWatermark && customization.removeWatermark);
   const totals = calculateInvoiceTotals(data, customization);
@@ -2387,18 +3581,27 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   };
 
   return (
-    <div
-      id={id}
-      style={{
-        width: "794px",
-        minHeight: "1123px",
-        backgroundColor: "#FFFFFF",
-        position: "relative",
-        overflow: "hidden",
+    <InvoiceEditContext.Provider
+      value={{
+        editable: Boolean(editable && onChangeData),
+        data,
+        onChangeData,
+        onChangeCustomization,
       }}
     >
-      {showWatermark && <InvoiceWatermark accent={accent} />}
-      {renderBody()}
-    </div>
+      <div
+        id={id}
+        style={{
+          width: "794px",
+          minHeight: "1123px",
+          backgroundColor: "#FFFFFF",
+          position: "relative",
+          overflow: "hidden",
+        }}
+      >
+        {showWatermark && <InvoiceWatermark accent={accent} />}
+        {renderBody()}
+      </div>
+    </InvoiceEditContext.Provider>
   );
 };
