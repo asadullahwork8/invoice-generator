@@ -71,11 +71,15 @@ export interface InvoiceLineItem {
   unitPrice: number;
 }
 
+export type DocumentMode = "invoice" | "quotation" | "receipt";
+
 export interface InvoiceData {
+  documentMode?: DocumentMode;
   documentTitle: string;
   invoiceNumber: string;
   issueDate: string;
   dueDate: string;
+  paidDate?: string;
   poNumber: string;
   paymentTerms: string;
   currency: CurrencyCode;
@@ -93,6 +97,7 @@ export interface InvoiceData {
   paymentDetails: string;
   signatureName: string;
   signatureTitle: string;
+  qrValue?: string;
 }
 
 export interface InvoiceCustomization {
@@ -111,6 +116,7 @@ export interface InvoiceCustomization {
   showNotes: boolean;
   showTerms: boolean;
   showSignature: boolean;
+  showQrCode?: boolean;
   removeWatermark: boolean;
 }
 
@@ -149,13 +155,24 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export interface ClientPaymentNotice {
+  payerName: string;
+  transactionRef: string;
+  note: string;
+  submittedAt: string;
+}
+
 export interface HistoryInvoiceItem {
   id: string;
+  shareId?: string;
   invoiceNumber: string;
   templateId: TemplateId;
   total: number;
   currency: CurrencyCode;
   clientName: string;
+  viewCount?: number;
+  lastViewedAt?: string | null;
+  clientPaymentNotice?: ClientPaymentNotice | null;
   createdAt: string;
   invoiceData: InvoiceData;
   customization: InvoiceCustomization;

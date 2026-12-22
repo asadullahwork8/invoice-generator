@@ -22,6 +22,15 @@ import {
   LogOut,
   Check,
   SlidersHorizontal,
+  Share2,
+  MessageCircle,
+  Zap,
+  QrCode,
+  BookmarkPlus,
+  CopyPlus,
+  Users,
+  Trash2,
+  Copy,
 } from "lucide-react";
 import {
   ACCENT_PRESETS,
@@ -37,6 +46,7 @@ import {
   CURRENCIES,
   CurrencyCode,
   DensityChoice,
+  DocumentMode,
   FontChoice,
   HistoryInvoiceItem,
   InvoiceCustomization,
@@ -69,6 +79,19 @@ import {
   formatMoney,
   formatTimeRemaining,
 } from "@/lib/calculations";
+import {
+  incrementInvoiceNumber,
+  parseQuickFillPrompt,
+  swapDocumentPrefix,
+} from "@/lib/quick-fill";
+import {
+  deleteSavedClient,
+  loadSavedBusinessProfile,
+  loadSavedClients,
+  saveBusinessProfile,
+  SavedClientEntry,
+  upsertSavedClient,
+} from "@/lib/local-presets";
 
 type MainTab = "editor" | "templates";
 
@@ -153,6 +176,13 @@ export const InvoiceWorkspace: React.FC = () => {
   const [quota, setQuota] = useState<QuotaStatus>(INITIAL_QUOTA);
   const [quotaLoaded, setQuotaLoaded] = useState(false);
 
+  // Quick-Fill sentence input
+  const [quickPrompt, setQuickPrompt] = useState("");
+  // Saved clients & last generated live link
+  const [savedClients, setSavedClients] = useState<SavedClientEntry[]>([]);
+  const [lastShareUrl, setLastShareUrl] = useState<string>("");
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
+
   const [historyLockedOpen, setHistoryLockedOpen] = useState(false);
   const [paidHistoryOpen, setPaidHistoryOpen] = useState(false);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
@@ -174,6 +204,7 @@ export const InvoiceWorkspace: React.FC = () => {
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
 
   const isPaidSubscriber = Boolean(user && isPaidPlan(user.plan));
+  const currentMode: DocumentMode = invoiceData.documentMode || "invoice";
 
   const openPlansModal = (reason: PlansModalReason) => {
     setPlansModalReason(reason);
@@ -242,11 +273,29 @@ export const InvoiceWorkspace: React.FC = () => {
       } finally {
         if (!cancelled) {
           setQuotaLoaded(true);
+          const savedProfile = loadSavedBusinessProfile();
+          setSavedClients(loadSavedClients());
           setInvoiceData((prev) => ({
             ...prev,
             issueDate: getTodayIso(),
             dueDate: getDueIso(14),
+            ...(savedProfile
+              ? {
+                  sender: savedProfile.sender,
+                  paymentDetails: savedProfile.paymentDetails,
+                  currency: savedProfile.currency,
+                  signatureName: savedProfile.signatureName,
+                  signatureTitle: savedProfile.signatureTitle,
+                  qrValue: savedProfile.qrValue,
+                }
+              : {}),
           }));
+          if (savedProfile?.accentColor) {
+            setCustomization((prev) => ({
+              ...prev,
+              accentColor: savedProfile.accentColor,
+            }));
+          }
         }
       }
     })();
@@ -274,7 +323,7 @@ export const InvoiceWorkspace: React.FC = () => {
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 5000);
+    const timer = setTimeout(() => setNotice(null), 5500);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -309,10 +358,109 @@ export const InvoiceWorkspace: React.FC = () => {
       ...createDefaultCustomization(),
       ...item.customization,
     });
+    if (item.shareId && typeof window !== "undefined") {
+      setLastShareUrl(`${window.location.origin}/i/${item.shareId}`);
+    }
     setActiveTab("editor");
     setNotice({
       type: "success",
       text: `Loaded invoice ${item.invoiceNumber} into the live sheet.`,
+    });
+  };
+
+  const handleSwitchDocumentMode = (mode: DocumentMode) => {
+    const titleMap: Record<DocumentMode, string> = {
+      quotation: "QUOTATION",
+      invoice: "INVOICE",
+      receipt: "PAYMENT RECEIPT",
+    };
+    setInvoiceData((prev) => ({
+      ...prev,
+      documentMode: mode,
+      documentTitle: titleMap[mode],
+      invoiceNumber: swapDocumentPrefix(prev.invoiceNumber, mode),
+      paidDate: mode === "receipt" ? prev.paidDate || getTodayIso() : prev.paidDate,
+    }));
+  };
+
+  const handleQuickFill = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickPrompt.trim()) return;
+    const { patchData, patchCustomization, summary } = parseQuickFillPrompt(
+      quickPrompt,
+      invoiceData
+    );
+
+    if (summary.length === 0) {
+      setNotice({
+        type: "error",
+        text: 'Try a format like: "Bill Ali Traders 45,000 PKR for web design + 15,000 PKR SEO, 8% GST, due in 7 days"',
+      });
+      return;
+    }
+
+    setInvoiceData((prev) => ({ ...prev, ...patchData }));
+    if (Object.keys(patchCustomization).length > 0) {
+      setCustomization((prev) => ({ ...prev, ...patchCustomization }));
+    }
+    setQuickPrompt("");
+    setNotice({
+      type: "success",
+      text: `Auto-filled invoice: ${summary.join(" · ")}`,
+    });
+  };
+
+  const handleSaveBusinessProfile = () => {
+    saveBusinessProfile({
+      sender: invoiceData.sender,
+      paymentDetails: invoiceData.paymentDetails,
+      currency: invoiceData.currency,
+      accentColor: customization.accentColor,
+      signatureName: invoiceData.signatureName,
+      signatureTitle: invoiceData.signatureTitle,
+      qrValue: invoiceData.qrValue || "",
+    });
+    setNotice({
+      type: "success",
+      text: "Your business profile, logo, and payment details are saved for future invoices.",
+    });
+  };
+
+  const handleSaveCurrentClient = () => {
+    const label = (
+      invoiceData.client.company ||
+      invoiceData.client.name ||
+      ""
+    ).trim();
+    if (!label) {
+      setNotice({
+        type: "error",
+        text: "Enter a client company or contact name on the invoice first.",
+      });
+      return;
+    }
+    const updated = upsertSavedClient(invoiceData.client);
+    setSavedClients(updated);
+    setNotice({
+      type: "success",
+      text: `Saved "${label}" to your Client Book.`,
+    });
+  };
+
+  const handleSmartRepeat = () => {
+    const nextNumber = incrementInvoiceNumber(invoiceData.invoiceNumber);
+    setInvoiceData((prev) => ({
+      ...prev,
+      documentMode: "invoice",
+      documentTitle: "INVOICE",
+      invoiceNumber: swapDocumentPrefix(nextNumber, "invoice"),
+      issueDate: getTodayIso(),
+      dueDate: getDueIso(14),
+    }));
+    setLastShareUrl("");
+    setNotice({
+      type: "success",
+      text: `Ready for next invoice (${swapDocumentPrefix(nextNumber, "invoice")}) with today's dates.`,
     });
   };
 
@@ -362,7 +510,7 @@ export const InvoiceWorkspace: React.FC = () => {
   };
 
   const runExportPipeline = async (
-    mode: "pdf" | "word" | "excel" | "print",
+    mode: "pdf" | "word" | "excel" | "print" | "share-link" | "whatsapp",
     customOverride?: InvoiceCustomization,
     busyKey?: string
   ) => {
@@ -421,11 +569,53 @@ export const InvoiceWorkspace: React.FC = () => {
         setQuota(nextQuota);
       }
 
+      const liveUrl =
+        payload.shareId && typeof window !== "undefined"
+          ? `${window.location.origin}/i/${payload.shareId}`
+          : "";
+      if (liveUrl) {
+        setLastShareUrl(liveUrl);
+      }
+
       const quotaSummaryText = nextQuota?.isUnlimited
         ? "Unlimited plan active."
         : `${nextQuota?.remaining ?? 0} of ${nextQuota?.limit ?? 7} daily generations remaining.`;
 
-      if (mode === "pdf") {
+      if (mode === "share-link") {
+        if (liveUrl) {
+          try {
+            await navigator.clipboard.writeText(liveUrl);
+            setCopiedShareUrl(true);
+            setTimeout(() => setCopiedShareUrl(false), 2000);
+          } catch {
+            // ignore clipboard failure
+          }
+        }
+        setNotice({
+          type: "success",
+          text: `Live invoice link copied! Share it anywhere — client views are tracked automatically. ${quotaSummaryText}`,
+        });
+      } else if (mode === "whatsapp") {
+        const amountStr = formatMoney(
+          customization.showAmountPaid ? totals.balanceDue : totals.total,
+          invoiceData.currency
+        );
+        const senderName =
+          invoiceData.sender.company || invoiceData.sender.name || "InvoiceDesk";
+        const clientName =
+          invoiceData.client.name || invoiceData.client.company || "there";
+        const docLabel = invoiceData.documentTitle || "Invoice";
+        const msg = `Hi ${clientName},\n\nHere is your ${docLabel} (${invoiceData.invoiceNumber}) from ${senderName} for *${amountStr}*.\n\nView, verify, or download PDF:\n${liveUrl}\n\nThank you!`;
+        window.open(
+          `https://wa.me/?text=${encodeURIComponent(msg)}`,
+          "_blank",
+          "noopener,noreferrer"
+        );
+        setNotice({
+          type: "success",
+          text: `WhatsApp share opened with your live invoice link. ${quotaSummaryText}`,
+        });
+      } else if (mode === "pdf") {
         const exportTarget =
           exportSheetRef.current?.firstElementChild as HTMLElement | null;
         if (!exportTarget) {
@@ -759,51 +949,113 @@ export const InvoiceWorkspace: React.FC = () => {
             onDownloadTemplate={handleDownloadFromGallery}
           />
         ) : (
-          <div className="flex-1 mx-auto max-w-[1440px] w-full px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[1fr_310px] gap-6 items-start">
-            {/* CENTER: DIRECT INLINE-EDITABLE LIVE A4 INVOICE CANVAS */}
-            <section className="min-w-0 flex flex-col">
-              {/* Compact Top Canvas Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3 bg-white border border-slate-200 rounded-md px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => stepTemplate(-1)}
-                    title="Previous template"
-                    className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <select
-                    value={customization.templateId}
-                    onChange={(e) =>
-                      setCustomization((prev) => ({
-                        ...prev,
-                        templateId: e.target.value as TemplateId,
-                      }))
-                    }
-                    className="border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 rounded focus:border-[#1D4ED8] focus:outline-none"
-                  >
-                    {availableTemplates.map((t, idx) => (
-                      <option key={t.id} value={t.id}>
-                        {idx + 1}. {t.name} ({t.category})
-                      </option>
+          <div className="flex-1 mx-auto max-w-[1460px] w-full px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
+            {/* CENTER: QUICK-FILL + MODE SWITCHER + DIRECT INLINE-EDITABLE A4 SHEET */}
+            <section className="min-w-0 flex flex-col gap-3">
+              {/* 1. Smart Quick-Fill Sentence Bar */}
+              <form
+                onSubmit={handleQuickFill}
+                className="bg-white border border-slate-200 rounded-md p-2 flex items-center gap-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              >
+                <div className="flex items-center gap-1.5 pl-2 text-[#1D4ED8] shrink-0">
+                  <Zap className="h-4 w-4" />
+                  <span className="text-xs font-bold hidden sm:inline">
+                    Quick Fill
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={quickPrompt}
+                  onChange={(e) => setQuickPrompt(e.target.value)}
+                  placeholder='Type naturally: "Bill Ali Traders 45,000 PKR for website + 15,000 PKR SEO, 8% GST, due in 7 days"'
+                  className="flex-1 min-w-0 bg-transparent px-2 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 bg-[#0F172A] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded transition-colors cursor-pointer shrink-0"
+                >
+                  Auto-Fill
+                </button>
+              </form>
+
+              {/* 2. Top Canvas Utility Bar (Mode Switcher + 12-Template Selector + Sample/Clear/Zoom) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                {/* 1-Click Quotation / Invoice / Paid Receipt Mode */}
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="flex border border-slate-300 rounded overflow-hidden bg-white">
+                    {(
+                      [
+                        { id: "quotation", label: "Quotation" },
+                        { id: "invoice", label: "Invoice" },
+                        { id: "receipt", label: "Paid Receipt" },
+                      ] as { id: DocumentMode; label: string }[]
+                    ).map((m, idx) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handleSwitchDocumentMode(m.id)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                          idx > 0 ? "border-l border-slate-300" : ""
+                        } ${
+                          currentMode === m.id
+                            ? m.id === "receipt"
+                              ? "bg-emerald-700 text-white"
+                              : "bg-[#1D4ED8] text-white"
+                            : "bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
                     ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => stepTemplate(1)}
-                    title="Next template"
-                    className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
+                  </div>
+
+                  {/* Template Switcher */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => stepTemplate(-1)}
+                      title="Previous template"
+                      className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <select
+                      value={customization.templateId}
+                      onChange={(e) =>
+                        setCustomization((prev) => ({
+                          ...prev,
+                          templateId: e.target.value as TemplateId,
+                        }))
+                      }
+                      className="border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-900 rounded focus:border-[#1D4ED8] focus:outline-none max-w-[170px]"
+                    >
+                      {availableTemplates.map((t, idx) => (
+                        <option key={t.id} value={t.id}>
+                          {idx + 1}. {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => stepTemplate(1)}
+                      title="Next template"
+                      className="p-1.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 rounded cursor-pointer"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="hidden xl:inline text-[11px] font-medium text-slate-500 mr-1">
-                    Hover & click any text on the sheet to edit directly
-                  </span>
-
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleSmartRepeat}
+                    title="Auto-increment invoice # and reset dates"
+                    className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-blue-100 rounded cursor-pointer"
+                  >
+                    <CopyPlus className="h-3 w-3" />
+                    Next #
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -848,7 +1100,7 @@ export const InvoiceWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              {/* Interactive A4 Sheet Stage */}
+              {/* 3. Interactive A4 Sheet Stage */}
               <div
                 ref={canvasStageRef}
                 className="w-full overflow-x-auto pb-8 flex justify-center"
@@ -871,6 +1123,7 @@ export const InvoiceWorkspace: React.FC = () => {
                       data={invoiceData}
                       customization={customization}
                       canRemoveWatermark={isPaidSubscriber}
+                      shareUrl={lastShareUrl}
                       editable
                       onChangeData={setInvoiceData}
                       onChangeCustomization={setCustomization}
@@ -880,13 +1133,13 @@ export const InvoiceWorkspace: React.FC = () => {
               </div>
             </section>
 
-            {/* RIGHT RAIL: EXPORT (PDF / WORD / EXCEL / PRINT) & CLEAN STYLE CONTROLS */}
+            {/* RIGHT RAIL: SHARE / EXPORT + PRESETS + QR + STYLE CONTROLS */}
             <aside className="space-y-4 lg:sticky lg:top-[76px]">
-              {/* Export & Download Card */}
-              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              {/* Export & Live Share Card */}
+              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Export Invoice
+                    Export &amp; Share
                   </span>
                   <span className="text-sm font-extrabold text-slate-900 tabular-nums">
                     {formatMoney(
@@ -914,45 +1167,108 @@ export const InvoiceWorkspace: React.FC = () => {
                   </span>
                 </button>
 
+                {/* WhatsApp + Live Share Link */}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void runExportPipeline("word")}
-                    className="py-2 px-2.5 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                    onClick={() => void runExportPipeline("whatsapp")}
+                    className="py-2 px-2.5 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                   >
-                    {activeExport === "word" ? (
+                    {activeExport === "whatsapp" ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <FileText className="h-3.5 w-3.5" />
+                      <MessageCircle className="h-3.5 w-3.5" />
                     )}
-                    <span>Word (.docx)</span>
+                    <span>WhatsApp</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runExportPipeline("share-link")}
+                    className="py-2 px-2.5 bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {activeExport === "share-link" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : copiedShareUrl ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Share2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copiedShareUrl ? "Copied!" : "Live Link"}</span>
+                  </button>
+                </div>
+
+                {/* Word + Excel + Print */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runExportPipeline("word")}
+                    className="py-1.5 px-2 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-[11px] font-semibold rounded flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                  >
+                    {activeExport === "word" ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <FileText className="h-3 w-3" />
+                    )}
+                    <span>Word</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isBusy}
                     onClick={() => void runExportPipeline("excel")}
-                    className="py-2 px-2.5 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="py-1.5 px-2 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-800 text-[11px] font-semibold rounded flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
                   >
                     {activeExport === "excel" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      <FileSpreadsheet className="h-3 w-3" />
                     )}
-                    <span>Excel (.xlsx)</span>
+                    <span>Excel</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runExportPipeline("print")}
+                    className="py-1.5 px-2 border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-[11px] font-semibold rounded flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Printer className="h-3 w-3" />
+                    <span>Print</span>
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => void runExportPipeline("print")}
-                  className="w-full py-2 px-3 border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Print Invoice</span>
-                </button>
+                {lastShareUrl && (
+                  <div className="border border-blue-200 bg-blue-50/70 p-2 rounded flex items-center justify-between gap-2">
+                    <a
+                      href={lastShareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10.5px] font-mono text-[#1D4ED8] truncate hover:underline"
+                    >
+                      {lastShareUrl}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(lastShareUrl);
+                        setCopiedShareUrl(true);
+                        setTimeout(() => setCopiedShareUrl(false), 1800);
+                      }}
+                      className="p-1 bg-white border border-blue-200 rounded text-[#1D4ED8] shrink-0 cursor-pointer"
+                      title="Copy live link"
+                    >
+                      {copiedShareUrl ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+                )}
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
                   <span>{currentTemplate.name}</span>
@@ -964,11 +1280,102 @@ export const InvoiceWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              {/* Document Basics Card */}
+              {/* Saved Business Profile & Client Book */}
+              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                    Saved Presets
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSaveBusinessProfile}
+                    className="text-[11px] font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                  >
+                    Save My Info
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const picked = savedClients.find(
+                        (c) => c.id === e.target.value
+                      );
+                      if (picked) {
+                        setInvoiceData((prev) => ({
+                          ...prev,
+                          client: { ...picked.client },
+                        }));
+                        setNotice({
+                          type: "success",
+                          text: `Loaded client "${picked.label}".`,
+                        });
+                      }
+                      e.target.value = "";
+                    }}
+                    className={selectCls}
+                  >
+                    <option value="" disabled>
+                      {savedClients.length > 0
+                        ? `Load Saved Client (${savedClients.length})`
+                        : "No saved clients yet"}
+                    </option>
+                    {savedClients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentClient}
+                    title="Save current client to Client Book"
+                    className="p-1.5 border border-slate-300 bg-white hover:border-[#1D4ED8] hover:text-[#1D4ED8] text-slate-700 rounded shrink-0 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {savedClients.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {savedClients.slice(0, 4).map((c) => (
+                      <div
+                        key={c.id}
+                        className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 rounded text-[10.5px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInvoiceData((prev) => ({
+                              ...prev,
+                              client: { ...c.client },
+                            }))
+                          }
+                          className="font-medium text-slate-700 hover:text-[#1D4ED8] cursor-pointer max-w-[100px] truncate"
+                        >
+                          {c.label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSavedClients(deleteSavedClient(c.id))}
+                          className="text-slate-400 hover:text-red-600 cursor-pointer"
+                          title="Remove saved client"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Document, Currency & QR Code Card */}
               <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Document & Currency
+                    Currency &amp; QR Code
                   </span>
                   <button
                     type="button"
@@ -977,24 +1384,6 @@ export const InvoiceWorkspace: React.FC = () => {
                   >
                     All {availableTemplates.length} Templates
                   </button>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Document Heading
-                  </label>
-                  <input
-                    type="text"
-                    value={invoiceData.documentTitle}
-                    onChange={(e) =>
-                      setInvoiceData((p) => ({
-                        ...p,
-                        documentTitle: e.target.value,
-                      }))
-                    }
-                    placeholder="INVOICE"
-                    className={selectCls}
-                  />
                 </div>
 
                 <div>
@@ -1018,6 +1407,37 @@ export const InvoiceWorkspace: React.FC = () => {
                     ))}
                   </select>
                 </div>
+
+                <div className="pt-1 border-t border-slate-100 space-y-2">
+                  <label className="flex items-center justify-between text-xs font-semibold text-slate-800 cursor-pointer">
+                    <span className="flex items-center gap-1.5">
+                      <QrCode className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                      Embed Invoice QR Code
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(customization.showQrCode)}
+                      onChange={(e) =>
+                        setCustomization((p) => ({
+                          ...p,
+                          showQrCode: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 accent-[#1D4ED8]"
+                    />
+                  </label>
+                  {customization.showQrCode && (
+                    <input
+                      type="text"
+                      value={invoiceData.qrValue || ""}
+                      onChange={(e) =>
+                        setInvoiceData((p) => ({ ...p, qrValue: e.target.value }))
+                      }
+                      placeholder="Optional Pay Link / RAAST / PayPal URL"
+                      className={selectCls}
+                    />
+                  )}
+                </div>
               </div>
 
               {/* Customize Appearance & Watermark Card */}
@@ -1025,7 +1445,7 @@ export const InvoiceWorkspace: React.FC = () => {
                 <div className="flex items-center gap-1.5 border-b border-slate-100 pb-2">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[#1D4ED8]" />
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Style & Watermark
+                    Style &amp; Watermark
                   </span>
                 </div>
 
@@ -1260,6 +1680,7 @@ export const InvoiceWorkspace: React.FC = () => {
           data={invoiceData}
           customization={exportOverride ?? customization}
           canRemoveWatermark={isPaidSubscriber}
+          shareUrl={lastShareUrl}
         />
       </div>
 

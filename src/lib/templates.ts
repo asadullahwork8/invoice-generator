@@ -138,6 +138,7 @@ export function createDefaultInvoiceData(
   dueDate = "2026-01-15"
 ): InvoiceData {
   return {
+    documentMode: "invoice",
     documentTitle: "INVOICE",
     invoiceNumber: "INV-2026-001",
     issueDate,
@@ -210,6 +211,7 @@ export function createDefaultInvoiceData(
 
 export function createBlankInvoiceData(): InvoiceData {
   return {
+    documentMode: "invoice",
     documentTitle: "INVOICE",
     invoiceNumber: `INV-${new Date().getFullYear()}-001`,
     issueDate: getTodayIso(),
@@ -280,6 +282,7 @@ export function createDefaultCustomization(): InvoiceCustomization {
     showNotes: true,
     showTerms: true,
     showSignature: false,
+    showQrCode: true,
     removeWatermark: false,
   };
 }

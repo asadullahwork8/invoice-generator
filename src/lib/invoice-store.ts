@@ -5,6 +5,7 @@ import { getMongoDb, isMongoConfigured } from "@/lib/mongodb";
 import { PlanId } from "@/lib/plans";
 import { getDynamicDailyLimit, getSystemSettings } from "@/lib/settings-store";
 import {
+  ClientPaymentNotice,
   HistoryInvoiceItem,
   InvoiceCustomization,
   InvoiceData,
@@ -17,6 +18,7 @@ export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 interface StoredDocument {
   _id: string;
+  shareId?: string;
   userId: string | null;
   planAtGeneration: PlanId;
   invoiceNumber: string;
@@ -26,7 +28,20 @@ interface StoredDocument {
   totals: InvoiceTotals;
   clientIp: string;
   userAgent: string;
+  viewCount?: number;
+  lastViewedAt?: string | null;
+  clientPaymentNotice?: ClientPaymentNotice | null;
   createdAt: string;
+}
+
+function generateShareId(invoiceNumber: string): string {
+  const slug = (invoiceNumber || "inv")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 20);
+  const rand = crypto.randomBytes(5).toString("hex");
+  return `${slug || "inv"}-${rand}`;
 }
 
 const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
@@ -137,6 +152,7 @@ export type SaveInvoiceResult =
   | {
       allowed: true;
       invoiceId: string;
+      shareId: string;
       createdAt: string;
       quota: QuotaStatus;
     }
@@ -158,7 +174,9 @@ export async function recordInvoiceGeneration(
   }
 
   const now = new Date();
+  const shareId = generateShareId(input.invoiceData.invoiceNumber || "inv");
   const docBase = {
+    shareId,
     userId: input.userId,
     planAtGeneration: input.plan,
     invoiceNumber: input.invoiceData.invoiceNumber || "UNNUMBERED",
@@ -168,16 +186,22 @@ export async function recordInvoiceGeneration(
     totals: input.totals,
     clientIp: input.clientIp,
     userAgent: input.userAgent,
+    viewCount: 0,
+    lastViewedAt: null as Date | null,
+    clientPaymentNotice: null as ClientPaymentNotice | null,
     createdAt: now,
   };
 
   if (shouldUseMongo()) {
     const db = await getMongoDb();
-    const result = await db.collection("invoices").insertOne(docBase);
+    const col = db.collection("invoices");
+    await col.createIndex({ shareId: 1 }, { sparse: true });
+    const result = await col.insertOne(docBase);
     const updatedQuota = await getQuotaForIp(input.clientIp, input.plan);
     return {
       allowed: true,
       invoiceId: result.insertedId.toString(),
+      shareId,
       createdAt: now.toISOString(),
       quota: updatedQuota,
     };
@@ -188,6 +212,7 @@ export async function recordInvoiceGeneration(
   localRecords.push({
     ...docBase,
     _id: id,
+    lastViewedAt: null,
     createdAt: now.toISOString(),
   });
   await writeLocalRecords(localRecords);
@@ -196,9 +221,125 @@ export async function recordInvoiceGeneration(
   return {
     allowed: true,
     invoiceId: id,
+    shareId,
     createdAt: now.toISOString(),
     quota: updatedQuota,
   };
+}
+
+export interface PublicSharedInvoice {
+  shareId: string;
+  invoiceNumber: string;
+  templateId: TemplateId;
+  invoiceData: InvoiceData;
+  customization: InvoiceCustomization;
+  totals: InvoiceTotals;
+  canRemoveWatermark: boolean;
+  viewCount: number;
+  lastViewedAt: string | null;
+  clientPaymentNotice: ClientPaymentNotice | null;
+  createdAt: string;
+}
+
+export async function getSharedInvoiceByShareId(
+  shareId: string,
+  recordView = true
+): Promise<PublicSharedInvoice | null> {
+  const cleaned = shareId.trim();
+  if (!cleaned) return null;
+
+  const now = new Date();
+
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const col = db.collection("invoices");
+    const doc = recordView
+      ? await col.findOneAndUpdate(
+          { shareId: cleaned },
+          { $inc: { viewCount: 1 }, $set: { lastViewedAt: now } },
+          { returnDocument: "after" }
+        )
+      : await col.findOne({ shareId: cleaned });
+
+    if (!doc) return null;
+    const plan = (doc.planAtGeneration as PlanId) || "free";
+    return {
+      shareId: String(doc.shareId),
+      invoiceNumber: String(doc.invoiceNumber || "UNNUMBERED"),
+      templateId: doc.templateId as TemplateId,
+      invoiceData: doc.invoiceData as InvoiceData,
+      customization: doc.customization as InvoiceCustomization,
+      totals: doc.totals as InvoiceTotals,
+      canRemoveWatermark: plan === "basic" || plan === "pro" || plan === "premium",
+      viewCount: Number(doc.viewCount ?? 0),
+      lastViewedAt: doc.lastViewedAt
+        ? doc.lastViewedAt instanceof Date
+          ? doc.lastViewedAt.toISOString()
+          : String(doc.lastViewedAt)
+        : null,
+      clientPaymentNotice:
+        (doc.clientPaymentNotice as ClientPaymentNotice | null) ?? null,
+      createdAt:
+        doc.createdAt instanceof Date
+          ? doc.createdAt.toISOString()
+          : String(doc.createdAt),
+    };
+  }
+
+  const localRecords = await readLocalRecords();
+  const target = localRecords.find((r) => r.shareId === cleaned);
+  if (!target) return null;
+
+  if (recordView) {
+    target.viewCount = (target.viewCount ?? 0) + 1;
+    target.lastViewedAt = now.toISOString();
+    await writeLocalRecords(localRecords);
+  }
+
+  const plan = target.planAtGeneration || "free";
+  return {
+    shareId: target.shareId || cleaned,
+    invoiceNumber: target.invoiceNumber,
+    templateId: target.templateId,
+    invoiceData: target.invoiceData,
+    customization: target.customization,
+    totals: target.totals,
+    canRemoveWatermark: plan === "basic" || plan === "pro" || plan === "premium",
+    viewCount: target.viewCount ?? 0,
+    lastViewedAt: target.lastViewedAt ?? null,
+    clientPaymentNotice: target.clientPaymentNotice ?? null,
+    createdAt: target.createdAt,
+  };
+}
+
+export async function submitClientPaymentNotice(
+  shareId: string,
+  input: { payerName: string; transactionRef: string; note: string }
+): Promise<ClientPaymentNotice | null> {
+  const cleaned = shareId.trim();
+  if (!cleaned) return null;
+
+  const notice: ClientPaymentNotice = {
+    payerName: input.payerName.trim(),
+    transactionRef: input.transactionRef.trim(),
+    note: input.note.trim(),
+    submittedAt: new Date().toISOString(),
+  };
+
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const res = await db
+      .collection("invoices")
+      .updateOne({ shareId: cleaned }, { $set: { clientPaymentNotice: notice } });
+    return res.matchedCount > 0 ? notice : null;
+  }
+
+  const localRecords = await readLocalRecords();
+  const target = localRecords.find((r) => r.shareId === cleaned);
+  if (!target) return null;
+  target.clientPaymentNotice = notice;
+  await writeLocalRecords(localRecords);
+  return notice;
 }
 
 export async function listUserHistoryInvoices(
@@ -218,12 +359,21 @@ export async function listUserHistoryInvoices(
 
     return docs.map((d) => ({
       id: d._id.toString(),
+      shareId: d.shareId ? String(d.shareId) : undefined,
       invoiceNumber: String(d.invoiceNumber || "UNNUMBERED"),
       templateId: d.templateId as TemplateId,
       total: Number(d.totals?.total ?? 0),
       currency: d.invoiceData?.currency ?? "USD",
       clientName:
         d.invoiceData?.client?.company || d.invoiceData?.client?.name || "Unnamed Client",
+      viewCount: Number(d.viewCount ?? 0),
+      lastViewedAt: d.lastViewedAt
+        ? d.lastViewedAt instanceof Date
+          ? d.lastViewedAt.toISOString()
+          : String(d.lastViewedAt)
+        : null,
+      clientPaymentNotice:
+        (d.clientPaymentNotice as ClientPaymentNotice | null) ?? null,
       createdAt:
         d.createdAt instanceof Date
           ? d.createdAt.toISOString()
@@ -240,12 +390,16 @@ export async function listUserHistoryInvoices(
     .slice(0, safeLimit)
     .map((d) => ({
       id: d._id,
+      shareId: d.shareId,
       invoiceNumber: d.invoiceNumber,
       templateId: d.templateId,
       total: d.totals?.total ?? 0,
       currency: d.invoiceData?.currency ?? "USD",
       clientName:
         d.invoiceData?.client?.company || d.invoiceData?.client?.name || "Unnamed Client",
+      viewCount: d.viewCount ?? 0,
+      lastViewedAt: d.lastViewedAt ?? null,
+      clientPaymentNotice: d.clientPaymentNotice ?? null,
       createdAt: d.createdAt,
       invoiceData: d.invoiceData,
       customization: d.customization,

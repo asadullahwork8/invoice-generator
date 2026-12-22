@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useRef } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import {
   calculateInvoiceTotals,
   formatDateDisplay,
@@ -20,6 +21,7 @@ interface RendererProps {
   customization: InvoiceCustomization;
   id?: string;
   canRemoveWatermark?: boolean;
+  shareUrl?: string;
   editable?: boolean;
   onChangeData?: React.Dispatch<React.SetStateAction<InvoiceData>>;
   onChangeCustomization?: React.Dispatch<
@@ -40,6 +42,122 @@ const InvoiceEditContext = createContext<EditContextValue>({
   editable: false,
   data: null,
 });
+
+function PaidStamp({ paidDate }: { paidDate?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        top: "148px",
+        right: "54px",
+        zIndex: 4,
+        pointerEvents: "none",
+        userSelect: "none",
+        transform: "rotate(-12deg)",
+        border: "3px solid #15803D",
+        padding: "6px 18px",
+        borderRadius: "4px",
+        backgroundColor: "rgba(255, 255, 255, 0.88)",
+        textAlign: "center",
+      }}
+    >
+      <div
+        style={{
+          fontSize: "24px",
+          fontWeight: 900,
+          letterSpacing: "0.22em",
+          color: "#15803D",
+          lineHeight: 1,
+        }}
+      >
+        PAID
+      </div>
+      {paidDate && (
+        <div
+          style={{
+            fontSize: "9.5px",
+            fontWeight: 700,
+            letterSpacing: "0.08em",
+            color: "#166534",
+            marginTop: "3px",
+            textTransform: "uppercase",
+          }}
+        >
+          {formatDateDisplay(paidDate)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InvoiceQrBadge({
+  value,
+  label,
+}: {
+  value: string;
+  label: string;
+}) {
+  const [src, setSrc] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(value, {
+      width: 140,
+      margin: 1,
+      color: { dark: "#0F172A", light: "#FFFFFF" },
+    })
+      .then((url) => {
+        if (active) setSrc(url);
+      })
+      .catch(() => {
+        if (active) setSrc("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [value]);
+
+  if (!src) return null;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        right: "44px",
+        bottom: "42px",
+        zIndex: 3,
+        backgroundColor: "#FFFFFF",
+        border: "1px solid #E2E8F0",
+        borderRadius: "4px",
+        padding: "5px",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        pointerEvents: "none",
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={label}
+        style={{ width: "62px", height: "62px", display: "block" }}
+      />
+      <span
+        style={{
+          fontSize: "8px",
+          fontWeight: 700,
+          textTransform: "uppercase",
+          letterSpacing: "0.08em",
+          color: "#475569",
+          marginTop: "3px",
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
 
 function InvoiceWatermark({ accent }: { accent: string }) {
   return (
@@ -2043,12 +2161,24 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
   customization,
   id,
   canRemoveWatermark = false,
+  shareUrl,
   editable = false,
   onChangeData,
   onChangeCustomization,
 }) => {
   const showWatermark = !(canRemoveWatermark && customization.removeWatermark);
   const totals = calculateInvoiceTotals(data, customization);
+  const qrPayload =
+    data.qrValue?.trim() ||
+    shareUrl?.trim() ||
+    `${data.documentTitle || "INVOICE"} ${data.invoiceNumber} | ${
+      data.sender.company || data.sender.name || "InvoiceDesk"
+    } | Total: ${formatMoney(totals.total, data.currency)}`;
+  const qrLabel = data.qrValue?.trim()
+    ? "Scan to Pay"
+    : shareUrl?.trim()
+    ? "Scan to Verify"
+    : "Invoice QR";
   const accent = customization.accentColor || "#1D4ED8";
   const fontFamily = getFontStack(customization.fontFamily);
   const cellPad =
@@ -3600,6 +3730,12 @@ export const InvoiceTemplateRenderer: React.FC<RendererProps> = ({
         }}
       >
         {showWatermark && <InvoiceWatermark accent={accent} />}
+        {data.documentMode === "receipt" && (
+          <PaidStamp paidDate={data.paidDate || data.issueDate} />
+        )}
+        {customization.showQrCode && (
+          <InvoiceQrBadge value={qrPayload} label={qrLabel} />
+        )}
         {renderBody()}
       </div>
     </InvoiceEditContext.Provider>

@@ -121,6 +121,7 @@ export async function POST(request: NextRequest) {
       {
         success: true,
         invoiceId: result.invoiceId,
+        shareId: result.shareId,
         createdAt: result.createdAt,
         quota: result.quota,
       },
