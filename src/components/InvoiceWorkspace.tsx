@@ -514,11 +514,6 @@ export const InvoiceWorkspace: React.FC = () => {
     customOverride?: InvoiceCustomization,
     busyKey?: string
   ) => {
-    if (quota.isLimitReached) {
-      setQuotaModalOpen(true);
-      return;
-    }
-
     const effectiveCustom: InvoiceCustomization = {
       ...(customOverride ?? customization),
       removeWatermark: isPaidSubscriber
@@ -577,9 +572,12 @@ export const InvoiceWorkspace: React.FC = () => {
         setLastShareUrl(liveUrl);
       }
 
+      const reused = Boolean(payload.reused);
       const quotaSummaryText = nextQuota?.isUnlimited
         ? "Unlimited plan active."
-        : `${nextQuota?.remaining ?? 0} of ${nextQuota?.limit ?? 7} daily generations remaining.`;
+        : reused
+          ? `Same invoice — no extra quota used (${nextQuota?.remaining ?? 0} of ${nextQuota?.limit ?? 7} remaining).`
+          : `${nextQuota?.remaining ?? 0} of ${nextQuota?.limit ?? 7} daily generations remaining.`;
 
       if (mode === "share-link") {
         if (liveUrl) {

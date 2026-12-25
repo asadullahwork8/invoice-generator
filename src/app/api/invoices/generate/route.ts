@@ -120,13 +120,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
+        reused: result.reused,
         invoiceId: result.invoiceId,
         shareId: result.shareId,
         createdAt: result.createdAt,
         quota: result.quota,
       },
       {
-        status: 201,
+        status: result.reused ? 200 : 201,
         headers: {
           "Cache-Control": "no-store, max-age=0",
         },

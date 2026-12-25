@@ -19,6 +19,7 @@ export const QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
 interface StoredDocument {
   _id: string;
   shareId?: string;
+  contentHash?: string;
   userId: string | null;
   planAtGeneration: PlanId;
   invoiceNumber: string;
@@ -32,6 +33,67 @@ interface StoredDocument {
   lastViewedAt?: string | null;
   clientPaymentNotice?: ClientPaymentNotice | null;
   createdAt: string;
+}
+
+export function computeInvoiceContentHash(invoiceData: InvoiceData): string {
+  const canonical = {
+    documentMode: invoiceData.documentMode || "invoice",
+    documentTitle: (invoiceData.documentTitle || "").trim(),
+    invoiceNumber: (invoiceData.invoiceNumber || "").trim(),
+    poNumber: (invoiceData.poNumber || "").trim(),
+    paymentTerms: (invoiceData.paymentTerms || "").trim(),
+    issueDate: (invoiceData.issueDate || "").trim(),
+    dueDate: (invoiceData.dueDate || "").trim(),
+    paidDate: (invoiceData.paidDate || "").trim(),
+    currency: invoiceData.currency,
+    sender: {
+      company: (invoiceData.sender?.company || "").trim(),
+      name: (invoiceData.sender?.name || "").trim(),
+      email: (invoiceData.sender?.email || "").trim(),
+      phone: (invoiceData.sender?.phone || "").trim(),
+      address: (invoiceData.sender?.address || "").trim(),
+      cityStateZip: (invoiceData.sender?.cityStateZip || "").trim(),
+      country: (invoiceData.sender?.country || "").trim(),
+      taxId: (invoiceData.sender?.taxId || "").trim(),
+      website: (invoiceData.sender?.website || "").trim(),
+      logoDataUrl: invoiceData.sender?.logoDataUrl || "",
+    },
+    client: {
+      company: (invoiceData.client?.company || "").trim(),
+      name: (invoiceData.client?.name || "").trim(),
+      email: (invoiceData.client?.email || "").trim(),
+      phone: (invoiceData.client?.phone || "").trim(),
+      address: (invoiceData.client?.address || "").trim(),
+      cityStateZip: (invoiceData.client?.cityStateZip || "").trim(),
+      country: (invoiceData.client?.country || "").trim(),
+      taxId: (invoiceData.client?.taxId || "").trim(),
+      website: (invoiceData.client?.website || "").trim(),
+    },
+    items: (invoiceData.items || []).map((item) => ({
+      description: (item.description || "").trim(),
+      details: (item.details || "").trim(),
+      quantity: Number(item.quantity) || 0,
+      unit: (item.unit || "").trim(),
+      unitPrice: Number(item.unitPrice) || 0,
+    })),
+    taxLabel: (invoiceData.taxLabel || "").trim(),
+    taxRate: Number(invoiceData.taxRate) || 0,
+    discountType: invoiceData.discountType,
+    discountValue: Number(invoiceData.discountValue) || 0,
+    shipping: Number(invoiceData.shipping) || 0,
+    amountPaid: Number(invoiceData.amountPaid) || 0,
+    notes: (invoiceData.notes || "").trim(),
+    terms: (invoiceData.terms || "").trim(),
+    paymentDetails: (invoiceData.paymentDetails || "").trim(),
+    signatureName: (invoiceData.signatureName || "").trim(),
+    signatureTitle: (invoiceData.signatureTitle || "").trim(),
+    qrValue: (invoiceData.qrValue || "").trim(),
+  };
+
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(canonical))
+    .digest("hex");
 }
 
 function generateShareId(invoiceNumber: string): string {
@@ -151,6 +213,7 @@ export interface SaveInvoiceInput {
 export type SaveInvoiceResult =
   | {
       allowed: true;
+      reused: boolean;
       invoiceId: string;
       shareId: string;
       createdAt: string;
@@ -164,6 +227,76 @@ export type SaveInvoiceResult =
 export async function recordInvoiceGeneration(
   input: SaveInvoiceInput
 ): Promise<SaveInvoiceResult> {
+  const contentHash = computeInvoiceContentHash(input.invoiceData);
+  const cutoff = new Date(Date.now() - QUOTA_WINDOW_MS);
+
+  // Deduplicate unchanged invoices within the active 24h quota window so
+  // repeated downloads, prints, live-link copies, or WhatsApp shares do not
+  // deduct additional quota until the invoice content itself is modified.
+  if (shouldUseMongo()) {
+    const db = await getMongoDb();
+    const col = db.collection("invoices");
+    const existing = await col.findOne(
+      {
+        clientIp: input.clientIp,
+        contentHash,
+        createdAt: { $gte: cutoff },
+      },
+      { sort: { createdAt: -1 } }
+    );
+
+    if (existing) {
+      const existingShareId =
+        typeof existing.shareId === "string" && existing.shareId
+          ? existing.shareId
+          : generateShareId(input.invoiceData.invoiceNumber || "inv");
+
+      if (!existing.shareId) {
+        await col.updateOne(
+          { _id: existing._id },
+          { $set: { shareId: existingShareId } }
+        );
+      }
+
+      const currentQuota = await getQuotaForIp(input.clientIp, input.plan);
+      return {
+        allowed: true,
+        reused: true,
+        invoiceId: existing._id.toString(),
+        shareId: existingShareId,
+        createdAt:
+          existing.createdAt instanceof Date
+            ? existing.createdAt.toISOString()
+            : String(existing.createdAt),
+        quota: currentQuota,
+      };
+    }
+  } else {
+    const localRecords = await readLocalRecords();
+    const existing = [...localRecords]
+      .reverse()
+      .find(
+        (r) =>
+          r.clientIp === input.clientIp &&
+          r.contentHash === contentHash &&
+          new Date(r.createdAt).getTime() >= cutoff.getTime()
+      );
+
+    if (existing) {
+      const currentQuota = await getQuotaForIp(input.clientIp, input.plan);
+      return {
+        allowed: true,
+        reused: true,
+        invoiceId: existing._id,
+        shareId:
+          existing.shareId ||
+          generateShareId(input.invoiceData.invoiceNumber || "inv"),
+        createdAt: existing.createdAt,
+        quota: currentQuota,
+      };
+    }
+  }
+
   const currentQuota = await getQuotaForIp(input.clientIp, input.plan);
 
   if (currentQuota.isLimitReached) {
@@ -177,6 +310,7 @@ export async function recordInvoiceGeneration(
   const shareId = generateShareId(input.invoiceData.invoiceNumber || "inv");
   const docBase = {
     shareId,
+    contentHash,
     userId: input.userId,
     planAtGeneration: input.plan,
     invoiceNumber: input.invoiceData.invoiceNumber || "UNNUMBERED",
@@ -196,10 +330,12 @@ export async function recordInvoiceGeneration(
     const db = await getMongoDb();
     const col = db.collection("invoices");
     await col.createIndex({ shareId: 1 }, { sparse: true });
+    await col.createIndex({ clientIp: 1, contentHash: 1, createdAt: -1 });
     const result = await col.insertOne(docBase);
     const updatedQuota = await getQuotaForIp(input.clientIp, input.plan);
     return {
       allowed: true,
+      reused: false,
       invoiceId: result.insertedId.toString(),
       shareId,
       createdAt: now.toISOString(),
@@ -220,6 +356,7 @@ export async function recordInvoiceGeneration(
 
   return {
     allowed: true,
+    reused: false,
     invoiceId: id,
     shareId,
     createdAt: now.toISOString(),
