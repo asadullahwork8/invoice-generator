@@ -140,6 +140,8 @@ export function CsvCleanerWorkspace() {
   } | null>(null);
 
   const isPaidSubscriber = Boolean(user && isPaidPlan(user.plan));
+  const isCsvCleanerFreeForNow = true;
+  const canAccessCleaner = isCsvCleanerFreeForNow || isPaidSubscriber;
 
   useEffect(() => {
     let cancelled = false;
@@ -457,7 +459,7 @@ export function CsvCleanerWorkspace() {
                 CSV Cleaner Studio
               </span>
               <span className="hidden md:inline-block text-[11px] font-semibold uppercase tracking-wider bg-blue-50 text-[#1D4ED8] border border-blue-200 px-2 py-0.5 rounded">
-                Subscriber Tool
+                Free Tool
               </span>
             </div>
           </div>
@@ -544,14 +546,14 @@ export function CsvCleanerWorkspace() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
-        {!authLoaded ? (
+        {!canAccessCleaner && !authLoaded ? (
           <div className="bg-white border border-slate-200 rounded-md p-12 text-center">
             <Loader2 className="h-6 w-6 animate-spin text-[#1D4ED8] mx-auto" />
             <p className="mt-3 text-sm font-medium text-slate-600">
               Checking your subscription status...
             </p>
           </div>
-        ) : !isPaidSubscriber ? (
+        ) : !canAccessCleaner ? (
           /* Subscriber-Only Lock Screen */
           <div className="space-y-6">
             <div className="bg-white border border-slate-200 rounded-md p-6 sm:p-10">

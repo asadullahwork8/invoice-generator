@@ -766,9 +766,6 @@ export const InvoiceWorkspace: React.FC = () => {
               >
                 <Table2 className="h-3.5 w-3.5" />
                 <span>CSV Cleaner</span>
-                {!isPaidSubscriber && (
-                  <Lock className="h-3 w-3 text-slate-400" />
-                )}
               </Link>
 
               <button
