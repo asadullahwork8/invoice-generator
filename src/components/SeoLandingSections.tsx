@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   Check,
   ChevronDown,
@@ -121,6 +122,7 @@ const PLANS_OVERVIEW = [
     highlights: [
       "Remove InvoiceDesk watermark",
       "Cloud Invoice History access",
+      "CSV Cleaner Studio included",
       "Client view & payment proof tracking",
       "All 12 templates & all export formats",
     ],
@@ -134,6 +136,7 @@ const PLANS_OVERVIEW = [
     highlights: [
       "Remove InvoiceDesk watermark",
       "Cloud Invoice History & quick reload",
+      "CSV Cleaner Studio included",
       "Client view & payment proof tracking",
       "Built for growing teams & freelancers",
     ],
@@ -147,6 +150,7 @@ const PLANS_OVERVIEW = [
       "No daily generation limits",
       "Remove InvoiceDesk watermark",
       "Full Cloud Invoice History & tracking",
+      "CSV Cleaner Studio included",
       "Ideal for high-volume billing desks",
     ],
   },
@@ -502,6 +506,12 @@ export function SeoLandingSections() {
             <a href="#faq" className="hover:text-white transition-colors">
               FAQ
             </a>
+            <Link
+              href="/csv-cleaner"
+              className="hover:text-white transition-colors"
+            >
+              CSV Cleaner
+            </Link>
             <button
               type="button"
               onClick={scrollToEditor}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Download,
   FileSpreadsheet,
@@ -31,6 +32,7 @@ import {
   Users,
   Trash2,
   Copy,
+  Table2,
 } from "lucide-react";
 import {
   ACCENT_PRESETS,
@@ -757,6 +759,17 @@ export const InvoiceWorkspace: React.FC = () => {
                   <Lock className="h-3 w-3 text-slate-400" />
                 )}
               </button>
+
+              <Link
+                href="/csv-cleaner"
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                <span>CSV Cleaner</span>
+                {!isPaidSubscriber && (
+                  <Lock className="h-3 w-3 text-slate-400" />
+                )}
+              </Link>
 
               <button
                 type="button"

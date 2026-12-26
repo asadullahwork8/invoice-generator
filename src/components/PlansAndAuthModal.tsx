@@ -23,7 +23,13 @@ import {
 import { UserProfile } from "@/types/invoice";
 import { PaymentAccountConfig, SystemSettings } from "@/types/admin";
 
-export type PlansModalReason = "plans" | "watermark" | "history" | "quota" | "login";
+export type PlansModalReason =
+  | "plans"
+  | "watermark"
+  | "history"
+  | "quota"
+  | "login"
+  | "csv-cleaner";
 
 interface PlansAndAuthModalProps {
   open: boolean;
@@ -161,6 +167,8 @@ const PlansAndAuthModalContent: React.FC<PlansAndAuthModalProps> = ({
       ? "To remove the InvoiceDesk watermark, select a subscription plan below and log in to your account."
       : initialReason === "history"
       ? "Invoice History is included with Basic, Pro, and Premium plans. Choose a plan and log in to unlock it."
+      : initialReason === "csv-cleaner"
+      ? "CSV Cleaner Studio is an exclusive post-purchase tool included with Basic, Pro, and Premium plans. Choose a plan and sign in to unlock it."
       : initialReason === "quota"
       ? "Upgrade your daily invoice limit by selecting a plan below."
       : null;
