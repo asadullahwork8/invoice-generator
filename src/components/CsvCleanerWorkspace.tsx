@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowLeft,
+  Calculator,
   Check,
   CheckSquare,
   ClipboardCopy,
@@ -465,6 +466,13 @@ export function CsvCleanerWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/profit-calculator"
+              className="hidden sm:inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-semibold rounded transition-colors"
+            >
+              <Calculator className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              <span>Profit Calc</span>
+            </Link>
             <Link
               href="/"
               className="inline-flex items-center gap-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-semibold rounded transition-colors"

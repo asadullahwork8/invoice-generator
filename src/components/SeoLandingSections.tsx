@@ -111,6 +111,7 @@ const PLANS_OVERVIEW = [
       "PDF, Word (.docx) & Excel (.xlsx)",
       "Live links & 1-click WhatsApp share",
       "Free re-downloads of unchanged invoices",
+      "Free Profit Calculator & CSV Cleaner",
       "Includes subtle InvoiceDesk watermark",
     ],
   },
@@ -511,6 +512,12 @@ export function SeoLandingSections() {
               className="hover:text-white transition-colors"
             >
               CSV Cleaner
+            </Link>
+            <Link
+              href="/profit-calculator"
+              className="hover:text-white transition-colors"
+            >
+              Profit Calculator
             </Link>
             <button
               type="button"

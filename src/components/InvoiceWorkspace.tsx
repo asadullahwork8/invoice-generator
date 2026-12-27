@@ -33,6 +33,7 @@ import {
   Trash2,
   Copy,
   Table2,
+  Calculator,
 } from "lucide-react";
 import {
   ACCENT_PRESETS,
@@ -766,6 +767,14 @@ export const InvoiceWorkspace: React.FC = () => {
               >
                 <Table2 className="h-3.5 w-3.5" />
                 <span>CSV Cleaner</span>
+              </Link>
+
+              <Link
+                href="/profit-calculator"
+                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
+              >
+                <Calculator className="h-3.5 w-3.5" />
+                <span>Profit Calc</span>
               </Link>
 
               <button

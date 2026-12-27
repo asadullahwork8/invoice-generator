@@ -13,7 +13,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${SITE_URL}/csv-cleaner`,
       lastModified: new Date("2026-12-27"),
       changeFrequency: "weekly",
-      priority: 0.8,
+      priority: 0.85,
+    },
+    {
+      url: `${SITE_URL}/profit-calculator`,
+      lastModified: new Date("2026-12-27"),
+      changeFrequency: "weekly",
+      priority: 0.85,
     },
   ];
 }
