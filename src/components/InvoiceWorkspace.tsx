@@ -34,6 +34,7 @@ import {
   Copy,
   Table2,
   Calculator,
+  HelpCircle,
 } from "lucide-react";
 import {
   ACCENT_PRESETS,
@@ -72,6 +73,10 @@ import {
   PlansAndAuthModal,
   PlansModalReason,
 } from "@/components/PlansAndAuthModal";
+import {
+  OnboardingTour,
+  TOUR_STORAGE_KEY,
+} from "@/components/OnboardingTour";
 import { exportElementToPdf } from "@/lib/pdf-export";
 import {
   exportInvoiceToExcel,
@@ -192,6 +197,7 @@ export const InvoiceWorkspace: React.FC = () => {
   const [plansModalOpen, setPlansModalOpen] = useState(false);
   const [plansModalReason, setPlansModalReason] =
     useState<PlansModalReason>("plans");
+  const [tourOpen, setTourOpen] = useState(false);
 
   const [activeExport, setActiveExport] = useState<string | null>(null);
   const [exportOverride, setExportOverride] =
@@ -298,6 +304,15 @@ export const InvoiceWorkspace: React.FC = () => {
               ...prev,
               accentColor: savedProfile.accentColor,
             }));
+          }
+          try {
+            if (window.localStorage.getItem(TOUR_STORAGE_KEY) !== "1") {
+              window.setTimeout(() => {
+                if (!cancelled) setTourOpen(true);
+              }, 450);
+            }
+          } catch {
+            // ignore storage errors
           }
         }
       }
@@ -761,21 +776,26 @@ export const InvoiceWorkspace: React.FC = () => {
                 )}
               </button>
 
-              <Link
-                href="/csv-cleaner"
-                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
+              <div
+                data-tour="free-tools"
+                className="flex items-center h-14 shrink-0"
               >
-                <Table2 className="h-3.5 w-3.5" />
-                <span>CSV Cleaner</span>
-              </Link>
+                <Link
+                  href="/csv-cleaner"
+                  className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  <span>CSV Cleaner</span>
+                </Link>
 
-              <Link
-                href="/profit-calculator"
-                className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
-              >
-                <Calculator className="h-3.5 w-3.5" />
-                <span>Profit Calc</span>
-              </Link>
+                <Link
+                  href="/profit-calculator"
+                  className="h-14 px-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5 shrink-0"
+                >
+                  <Calculator className="h-3.5 w-3.5" />
+                  <span>Profit Calc</span>
+                </Link>
+              </div>
 
               <button
                 type="button"
@@ -784,6 +804,19 @@ export const InvoiceWorkspace: React.FC = () => {
               >
                 <CreditCard className="h-3.5 w-3.5" />
                 <span>Plans</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("editor");
+                  setTourOpen(true);
+                }}
+                title="Interactive step-by-step guide"
+                className="h-14 px-2.5 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-slate-600 hover:text-[#1D4ED8] transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>Guide</span>
               </button>
             </nav>
           </div>
@@ -971,6 +1004,7 @@ export const InvoiceWorkspace: React.FC = () => {
             <section className="min-w-0 flex flex-col gap-3">
               {/* 1. Smart Quick-Fill Sentence Bar */}
               <form
+                data-tour="quick-fill"
                 onSubmit={handleQuickFill}
                 className="bg-white border border-slate-200 rounded-md p-2 flex items-center gap-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               >
@@ -996,7 +1030,10 @@ export const InvoiceWorkspace: React.FC = () => {
               </form>
 
               {/* 2. Top Canvas Utility Bar (Mode Switcher + 12-Template Selector + Sample/Clear/Zoom) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div
+                data-tour="doc-mode"
+                className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              >
                 {/* 1-Click Quotation / Invoice / Paid Receipt Mode */}
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <div className="flex border border-slate-300 rounded overflow-hidden bg-white">
@@ -1129,6 +1166,7 @@ export const InvoiceWorkspace: React.FC = () => {
                   }}
                 >
                   <div
+                    data-tour="live-sheet"
                     className="shadow-md border border-slate-300 bg-white origin-top-left"
                     style={{
                       width: "794px",
@@ -1153,7 +1191,10 @@ export const InvoiceWorkspace: React.FC = () => {
             {/* RIGHT RAIL: SHARE / EXPORT + PRESETS + QR + STYLE CONTROLS */}
             <aside className="space-y-4 lg:sticky lg:top-[76px]">
               {/* Export & Live Share Card */}
-              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-2.5">
+              <div
+                data-tour="export-actions"
+                className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-2.5"
+              >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Export &amp; Share
@@ -1298,7 +1339,10 @@ export const InvoiceWorkspace: React.FC = () => {
               </div>
 
               {/* Saved Business Profile & Client Book */}
-              <div className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
+              <div
+                data-tour="presets-panel"
+                className="bg-white border border-slate-200 rounded-md p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3"
+              >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-[#1D4ED8]" />
@@ -1725,6 +1769,10 @@ export const InvoiceWorkspace: React.FC = () => {
         publicSettings={publicSettings}
         onClose={() => setPlansModalOpen(false)}
         onAuthChange={handleAuthChange}
+      />
+      <OnboardingTour
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
       />
     </div>
   );
